@@ -20,6 +20,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 
+// Starts the whole app for this test with its own throwaway database, the public demo switched on,
+// photos not kept, and at most 2 demos per visitor per hour (so the limit is quick to reach)
 @SpringBootTest(properties = {
         "mvuzo.embedded-db.enabled=true",
         "mvuzo.embedded-db.persistent=false",
@@ -31,9 +33,11 @@ import org.springframework.test.web.servlet.MockMvc;
         "mvuzo.public-demo.enabled=true",
         "mvuzo.public-demo.per-visitor-per-hour=2"
 })
+// MockMvc lets the test call the app's web addresses without a real browser or network
 @AutoConfigureMockMvc
 class PublicDemoTest {
 
+    // The parts of the app the test uses (Spring fills these in)
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate jdbc;
@@ -41,9 +45,12 @@ class PublicDemoTest {
     @Autowired NightlyReset reset;
 
     @Test
+    // The public demo from start to finish
     void eachVisitorGetsTheirOwnCompanyAndItIsWipedAtNight() throws Exception {
+        // The pages can see the demo is switched on
         mvc.perform(get("/api/demo")).andExpect(jsonPath("$.enabled").value(true));
 
+        // One visitor starts two demos and gets two different companies, each with 5 workers and their app links
         JsonNode first = start("10.0.0.1");
         JsonNode second = start("10.0.0.1");
         assertThat(first.get("employerKey").asText()).isNotEqualTo(second.get("employerKey").asText());
@@ -63,9 +70,11 @@ class PublicDemoTest {
         start("10.0.0.2");
 
         // Photos aren't kept in the public demo
+        // The photo folder is empty (or was never made)
         Path dir = Path.of("target/public-demo-selfies");
         assertThat(!Files.exists(dir) || Files.list(dir).findAny().isEmpty()).isTrue();
 
+        // Run the nightly wipe: no companies, no ledger entries, the ledger total is 0, and old keys stop working
         reset.wipe();
         assertThat(jdbc.queryForObject("select count(*) from employer", Long.class)).isZero();
         assertThat(jdbc.queryForObject("select count(*) from posting", Long.class)).isZero();
@@ -74,10 +83,12 @@ class PublicDemoTest {
                 .andExpect(status().isUnauthorized());
 
         // The ledger is still append-only during the day
+        // After the wipe, a new demo works, and deleting ledger entries is still refused
         start("10.0.0.3");
         assertThatThrownBy(() -> jdbc.update("delete from posting")).rootCause().hasMessageContaining("append-only");
     }
 
+    // Start a demo as if from this internet address, expect 201 Created, and read the answer
     private JsonNode start(String address) throws Exception {
         String body = mvc.perform(post("/api/demo/start").with(r -> { r.setRemoteAddr(address); return r; }))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
