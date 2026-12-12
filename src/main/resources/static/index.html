@@ -24,6 +24,12 @@
   header nav a { display: flex; align-items: center; padding: 0 12px; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; }
   header nav a.on { color: var(--ink); border-bottom-color: var(--accent); }
   .spacer { flex: 1; }
+  .count { margin-left: 6px; background: var(--warn); color: #fff; font-size: 11px; font-weight: 600; border-radius: 99px; padding: 1px 7px; }
+  .fix { display: grid; grid-template-columns: 1fr auto; gap: 8px 16px; padding: 12px 16px; border-top: 1px solid var(--rule); align-items: start; }
+  .fix:first-of-type { border-top: 0; }
+  .fix .say { background: var(--paper); border-radius: 6px; padding: 6px 9px; margin-top: 6px; font-size: 13px; }
+  .fix form { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+  a.slip { color: var(--accent); text-decoration: none; }
   .pill { font-size: 12px; padding: 3px 9px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); white-space: nowrap; }
   .pill.bad { background: var(--warn-soft); color: var(--warn); }
   .pill.grey { background: #efeee9; color: var(--muted); }
@@ -108,6 +114,7 @@
     <nav id="tabs">
       <a href="#overview" data-tab="overview">Overview</a>
       <a href="#team" data-tab="team">Team</a>
+      <a href="#fixes" data-tab="fixes">Time fixes<span class="count" id="fixCount" hidden></span></a>
       <a href="#shifts" data-tab="shifts">Open shifts</a>
       <a href="#projects" data-tab="projects">Projects</a>
       <a href="#payroll" data-tab="payroll">Payroll</a>
@@ -135,7 +142,7 @@
   const monthName = p => new Date(p + '-01T12:00:00Z').toLocaleDateString('en-ZA', { month: 'long', year: 'numeric' });
   let key = sessionStorage.getItem(KEY);
   let tab = location.hash.slice(1) || 'overview';
-  let dash = null, payrollPeriod = null, timer = null, lastInvite = null;
+  let dash = null, fixes = [], payrollPeriod = null, timer = null, lastInvite = null;
 
   function h(tag, attrs = {}, ...kids) {
     const n = document.createElement(tag);
@@ -158,20 +165,22 @@
     if (!res.ok) { const b = await res.json().catch(() => ({})); throw new Error(b.message || res.statusText); }
     return (res.headers.get('content-type') || '').includes('json') ? res.json() : res;
   }
-  async function act(fn, done) { try { const r = await fn(); if (done) toast(done); await render(); return r; } catch (e) { toast(e.message); } }
+  async function act(fn, done) { try { const r = await fn(); if (done) toast(done); await render(true); return r; } catch (e) { toast(e.message); } }
 
   function showGate(msg) { $('app').hidden = true; $('gate').hidden = false; $('gateError').textContent = msg || ''; }
   function signOut() { sessionStorage.removeItem(KEY); key = null; clearInterval(timer); showGate(); }
   $('gateForm').addEventListener('submit', async e => {
     e.preventDefault(); key = $('keyInput').value.trim();
-    try { await render(); sessionStorage.setItem(KEY, key); $('keyInput').value = ''; start(); }
+    try { await render(true); sessionStorage.setItem(KEY, key); $('keyInput').value = ''; start(); }
     catch { key = null; showGate('That key was not accepted.'); }
   });
   $('signOut').addEventListener('click', signOut);
-  window.addEventListener('hashchange', () => { tab = location.hash.slice(1) || 'overview'; lastInvite = null; render(); });
+  window.addEventListener('hashchange', () => { tab = location.hash.slice(1) || 'overview'; lastInvite = null; render(true); });
 
-  async function render() {
-    dash = await api('/api/employer/dashboard');
+  async function render(force) {
+    [dash, fixes] = await Promise.all([api('/api/employer/dashboard'), api('/api/employer/corrections')]);
+    const waiting = fixes.filter(f => f.status === 'PENDING').length;
+    $('fixCount').hidden = !waiting; $('fixCount').textContent = waiting;
     $('gate').hidden = true; $('app').hidden = false;
     $('empName').textContent = dash.employer.name;
     const pill = $('ledgerPill');
@@ -179,9 +188,9 @@
     pill.classList.toggle('bad', !dash.ledger.balanced);
     document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === tab));
     payrollPeriod = payrollPeriod || dash.previousPeriod;
-    const views = { overview, team, shifts, projects, payroll, settings };
+    const views = { overview, team, fixes: timeFixes, shifts, projects, payroll, settings };
     const focused = document.activeElement && document.activeElement.closest('form');
-    if (focused && tab !== 'overview') return; // don't redraw a form someone is filling in
+    if (!force && focused && tab !== 'overview') return; // the background refresh leaves a half-filled form alone
     $('main').replaceChildren(...await (views[tab] || overview)());
   }
 
@@ -232,21 +241,22 @@
     const form = h('form', { class: 'inline', onsubmit: async e => {
       e.preventDefault(); const f = new FormData(e.target);
       const r = await act(() => api('/api/employer/workers', { method: 'POST', body: JSON.stringify({
-        fullName: f.get('name'), hourlyRate: +f.get('rate'), dateOfBirth: f.get('dob'), bankName: f.get('bank'), accountLast4: f.get('last4'), expectedMonthlyHours: +f.get('hours') || null }) }));
-      if (r) { lastInvite = { name: r.worker.fullName, link: location.origin + '/app/#t=' + r.token }; e.target.reset(); render(); }
+        fullName: f.get('name'), occupation: f.get('occupation'), hourlyRate: +f.get('rate'), dateOfBirth: f.get('dob'), bankName: f.get('bank'), accountLast4: f.get('last4'), expectedMonthlyHours: +f.get('hours') || null }) }));
+      if (r) { lastInvite = { name: r.worker.fullName, link: location.origin + '/app/#t=' + r.token }; e.target.reset(); render(true); }
     } },
       h('label', {}, 'Full name', h('input', { name: 'name', required: true })),
+      h('label', {}, 'Occupation', h('input', { name: 'occupation', placeholder: 'General worker', style: 'width:150px' })),
       h('label', {}, 'Rate per hour (R)', h('input', { name: 'rate', type: 'number', step: '0.01', min: '1', required: true, style: 'width:110px' })),
       h('label', {}, 'Hours a month', h('input', { name: 'hours', type: 'number', min: '1', placeholder: '160', style: 'width:100px' })),
       h('label', {}, 'Date of birth', h('input', { name: 'dob', type: 'date', required: true })),
       h('label', {}, 'Bank', h('select', { name: 'bank' }, ...['Capitec', 'FNB', 'Standard Bank', 'Absa', 'Nedbank', 'TymeBank', 'African Bank'].map(b => h('option', {}, b)))),
       h('label', {}, 'Last 4 digits of account', h('input', { name: 'last4', pattern: '\\d{4}', maxlength: 4, required: true, style: 'width:90px' })),
       h('button', { class: 'primary', type: 'submit' }, 'Add worker'));
-    const rows = workers.map(w => h('tr', {}, cell(w.fullName), cell(R(w.hourlyRate), 1), cell(w.bankName + ' ****' + w.accountLast4),
+    const rows = workers.map(w => h('tr', {}, cell(w.fullName), cell(w.occupation), cell(R(w.hourlyRate), 1), cell(w.bankName + ' ****' + w.accountLast4),
       cell(w.active ? h('span', { class: 'pill' }, 'Active') : h('span', { class: 'pill grey' }, 'Inactive')),
       h('td', { class: 'num' },
         h('button', { onclick: async () => { const r = await act(() => api('/api/employer/workers/' + w.id + '/reset-token', { method: 'POST' }), 'Old link stopped working');
-          if (r) { lastInvite = { name: w.fullName, link: location.origin + '/app/#t=' + r.token }; render(); } } }, 'New app link'), ' ',
+          if (r) { lastInvite = { name: w.fullName, link: location.origin + '/app/#t=' + r.token }; render(true); } } }, 'New app link'), ' ',
         h('button', { onclick: () => act(() => api('/api/employer/workers/' + w.id + '/active', { method: 'POST', body: JSON.stringify({ active: !w.active }) }), w.active ? 'Worker deactivated' : 'Worker reactivated') }, w.active ? 'Deactivate' : 'Reactivate'))));
     const siteForm = h('form', { class: 'inline', onsubmit: async e => {
       e.preventDefault(); const f = new FormData(e.target);
@@ -259,9 +269,29 @@
       h('button', { type: 'button', onclick: e => navigator.geolocation.getCurrentPosition(p => { const f = e.target.form; f.lat.value = p.coords.latitude.toFixed(6); f.lng.value = p.coords.longitude.toFixed(6); }, () => toast('Location not available')) }, 'Use my location'),
       h('button', { class: 'primary', type: 'submit' }, 'Add site'));
     return [section('Add a worker', 'they get a link to the app on their phone', form, invite),
-      section('Team', workers.length + ' people', table(['Name', 'Rate ', 'Paid into', 'Status', ' '], rows, 'No workers yet')),
+      section('Team', workers.length + ' people', table(['Name', 'Occupation', 'Rate ', 'Paid into', 'Status', ' '], rows, 'No workers yet')),
       section('Sites', 'workers can only clock in inside a site’s circle',
         table(['Name', 'Location', 'Radius '], dash.sites.map(s => h('tr', {}, cell(s.name), cell(s.lat.toFixed(5) + ', ' + s.lng.toFixed(5)), cell(s.radiusM + ' m', 1))), 'No sites yet'), siteForm)];
+  }
+
+  // ---------- time fixes ----------
+  function timeFixes() {
+    const hrs = m => (m / 60).toFixed(1) + ' h';
+    const when = f => day(f.startedAt) + ', ' + time(f.startedAt) + '\u2013' + time(f.endedAt) + ' (' + hrs(f.minutes) + ') at ' + f.siteName;
+    const title = f => f.kind === 'FORGOT_OUT' ? 'Forgot to clock out' : 'Worked but couldn\u2019t clock in';
+    const pending = fixes.filter(f => f.status === 'PENDING').map(f => h('div', { class: 'fix' },
+      h('div', {}, h('b', {}, f.workerName), ' \u00b7 ' + title(f), h('div', { class: 'muted' }, when(f)),
+        h('div', { class: 'say' }, '\u201c' + f.note + '\u201d'), h('div', { class: 'muted small', style: 'margin-top:4px' }, 'Asked ' + day(f.createdAt) + ' ' + time(f.createdAt))),
+      h('form', { onsubmit: e => e.preventDefault() },
+        h('button', { class: 'primary', type: 'button', onclick: () => act(() => api('/api/employer/corrections/' + f.id + '/approve', { method: 'POST', body: '{}' }), 'Approved. ' + f.workerName.split(' ')[0] + ' is paid for this time.') }, 'Approve and pay'),
+        h('input', { name: 'reason', placeholder: 'Reason, if not approving', style: 'width:190px' }),
+        h('button', { type: 'button', onclick: e => act(() => api('/api/employer/corrections/' + f.id + '/reject', { method: 'POST', body: JSON.stringify({ reason: e.target.form.reason.value }) }), 'Not approved. The worker sees your reason.') }, 'Don\u2019t approve'))));
+    const words = { APPROVED: 'Approved', REJECTED: 'Not approved', CANCELLED: 'Not needed (clocked out in the app)' };
+    const done = fixes.filter(f => f.status !== 'PENDING').map(f => h('tr', {}, cell(f.workerName), cell(title(f)), cell(when(f)),
+      cell(h('span', { class: 'status ' + (f.status === 'APPROVED' ? 'SETTLED' : f.status === 'REJECTED' ? 'FAILED' : '') }, words[f.status])), cell(f.decisionNote && f.status !== 'CANCELLED' ? f.decisionNote : '')));
+    return [section('Waiting for you', 'time a worker couldn\u2019t record with GPS; nothing is paid until you approve it',
+        ...(pending.length ? pending : [h('div', { class: 'empty' }, 'Nothing waiting.')])),
+      section('Decided', 'last 31 days', table(['Worker', 'Asked for', 'Time', 'Decision', 'Note'], done, 'Nothing yet'))];
   }
 
   // ---------- open shifts ----------
@@ -337,11 +367,13 @@
     const run = await api('/api/employer/payroll/' + payrollPeriod);
     const months = [];
     for (let i = 1; i <= 6; i++) { const d = new Date(dash.period + '-01T12:00:00Z'); d.setUTCMonth(d.getUTCMonth() - i); months.push(d.toISOString().slice(0, 7)); }
-    const picker = h('select', { onchange: e => { payrollPeriod = e.target.value; render(); } }, ...months.map(m => h('option', { value: m, selected: m === payrollPeriod }, monthName(m))));
-    const lines = run.lines.map(l => h('tr', {}, cell(l.workerName), cell((l.minutes / 60).toFixed(1), 1), cell(R(l.gross), 1),
+    const picker = h('select', { onchange: e => { payrollPeriod = e.target.value; render(true); } }, ...months.map(m => h('option', { value: m, selected: m === payrollPeriod }, monthName(m))));
+    const name = l => run.status === 'OPEN' ? l.workerName
+      : h('a', { class: 'slip', href: '/app/payslip.html?period=' + payrollPeriod + '&worker=' + l.workerId, title: 'Open payslip' }, l.workerName);
+    const lines = run.lines.map(l => h('tr', {}, cell(name(l)), cell((l.minutes / 60).toFixed(1), 1), cell(R(l.gross), 1),
       cell(R(l.payeFinal), 1), cell(R(l.uif), 1), cell(R(+l.advances + +l.fees), 1), cell(R(l.netDue), 1)));
     const t = run.totals, s = run.sars;
-    const words = { OPEN: 'Not locked. Figures are a preview.', LOCKED: 'Locked. PAYE recalculated on actual earnings.', APPROVED: 'Approved. Salaries settled in the ledger.' };
+    const words = { OPEN: 'Not locked. Figures are a preview.', LOCKED: 'Locked. PAYE recalculated on actual earnings. Click a name for the payslip.', APPROVED: 'Approved. Salaries settled in the ledger. Click a name for the payslip.' };
     const tbl = table(['Name', 'Hours ', 'Gross ', 'PAYE ', 'UIF ', 'Paid early ', 'Pay on payday '], lines, 'No pay in this month');
     tbl.append(h('tfoot', {}, h('tr', {}, cell('Total'), cell(''), cell(R(t.gross), 1), cell(R(t.paye), 1), cell(R(t.uif), 1), cell(R(+t.advances + +t.fees), 1), cell(R(t.netDue), 1))));
     return [h('section', {}, h('h2', {}, 'Payroll', picker),
@@ -368,8 +400,9 @@
     const form = h('form', { class: 'inline', onsubmit: async ev => {
       ev.preventDefault(); const f = new FormData(ev.target);
       await act(() => api('/api/employer/settings', { method: 'POST', body: JSON.stringify({
-        advanceLimitPct: +f.get('pct') / 100, payoutFee: +f.get('fee'), minPayout: +f.get('min'), sdlLiable: f.get('sdl') === 'on' }) }), 'Settings saved');
+        advanceLimitPct: +f.get('pct') / 100, payoutFee: +f.get('fee'), minPayout: +f.get('min'), sdlLiable: f.get('sdl') === 'on', address: f.get('address') }) }), 'Settings saved');
     } },
+      h('label', { style: 'flex-basis:100%' }, 'Business address, printed on payslips', h('input', { name: 'address', value: e.address || '', style: 'max-width:520px' })),
       h('label', {}, 'Workers can take up to (% of net earned)', h('input', { name: 'pct', type: 'number', min: 0, max: 100, value: Math.round(e.advanceLimitPct * 100), style: 'width:120px' })),
       h('label', {}, 'Fee per early payout (R)', h('input', { name: 'fee', type: 'number', min: 0, max: 100, step: '0.01', value: e.payoutFee, style: 'width:120px' })),
       h('label', {}, 'Smallest payout (R)', h('input', { name: 'min', type: 'number', min: 1, step: '0.01', value: e.minPayout, style: 'width:120px' })),
@@ -380,7 +413,7 @@
   }
 
   function start() { clearInterval(timer); timer = setInterval(() => render().catch(() => {}), 8000); }
-  if (key) render().then(start).catch(() => showGate()); else showGate();
+  if (key) render(true).then(start).catch(() => showGate()); else showGate();
 })();
 </script>
 </body>

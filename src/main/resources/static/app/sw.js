@@ -1,6 +1,6 @@
 // Keeps the app shell available offline. Money and clock-ins always go to the network.
-const SHELL = 'mvuzo-shell-v1';
-const FILES = ['/app/', '/app/index.html', '/app/manifest.webmanifest', '/app/icon.svg'];
+const SHELL = 'mvuzo-shell-v2';
+const FILES = ['/app/', '/app/index.html', '/app/manifest.webmanifest', '/app/icon.svg', '/app/payslip.html'];
 
 self.addEventListener('install', e => e.waitUntil(caches.open(SHELL).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(

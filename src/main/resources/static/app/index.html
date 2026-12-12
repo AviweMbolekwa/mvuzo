@@ -38,7 +38,11 @@
   .chip { display: inline-block; width: auto; padding: 8px 14px; border-radius: 99px; font-size: 14px; font-weight: 500;
     background: var(--card); color: var(--ink); border: 1px solid var(--rule); margin: 0 6px 6px 0; }
   .chip.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
-  input, select { font: inherit; width: 100%; padding: 12px 14px; border: 1px solid var(--rule); border-radius: 12px;
+  .linkbtn { background: none; color: var(--accent); padding: 12px 0 0; width: auto; font-weight: 500; font-size: 14px; }
+  .pending { margin-top: 12px; font-size: 14px; color: var(--amber); }
+  textarea { resize: vertical; min-height: 70px; }
+  a.list-item { display: block; color: inherit; text-decoration: none; }
+  input, select, textarea { font: inherit; width: 100%; padding: 12px 14px; border: 1px solid var(--rule); border-radius: 12px;
     background: var(--card); color: var(--ink); margin: 6px 0 12px; }
   .amount { font-size: 28px; font-weight: 650; font-variant-numeric: tabular-nums; }
   .status-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); margin-right: 8px;
@@ -116,7 +120,7 @@
   const fromLink = new URLSearchParams(location.hash.slice(1)).get('t');
   if (fromLink) { localStorage.setItem(TOKEN, fromLink); history.replaceState(null, '', '/app/'); }
   let token = localStorage.getItem(TOKEN);
-  let me = null, tick = null, seenShifts = new Set(JSON.parse(localStorage.getItem('mvuzo.seenShifts') || '[]'));
+  let me = null, fixes = [], tick = null, seenShifts = new Set(JSON.parse(localStorage.getItem('mvuzo.seenShifts') || '[]'));
   let cashKey = null, essentialKey = null;
 
   function h(tag, attrs = {}, ...kids) {
@@ -159,7 +163,7 @@
 
   // ---------- load ----------
   async function load() {
-    me = await api('/api/worker/me');
+    [me, fixes] = await Promise.all([api('/api/worker/me'), api('/api/worker/corrections')]);
     $('signin').hidden = true; $('app').hidden = false;
     $('hello').textContent = 'Hi ' + me.name.split(' ')[0];
     $('emp').textContent = me.employer;
@@ -186,9 +190,14 @@
         meter,
         h('div', { class: 'muted small' }, me.onOpenShift ? 'Open shift: paid in full, with the bonus, when you clock out.' : 'Earned this shift after tax, so far. Confirmed when you clock out.'),
         h('div', { style: 'margin-top:14px' }, h('button', { class: 'danger', onclick: () => startClock('out') }, 'Clock out')));
+      const asked = fixes.find(f => f.status === 'PENDING' && f.kind === 'FORGOT_OUT' && +new Date(f.startedAt) === +new Date(me.clockedInSince));
+      status.append(asked
+        ? h('div', { class: 'pending' }, 'Waiting for your manager to confirm you left at ' + time(asked.endedAt) + ' on ' + day(asked.endedAt) + '.')
+        : h('button', { class: 'linkbtn', onclick: forgotSheet }, 'Forgot to clock out?'));
     } else {
       status.append(h('div', { class: 'label' }, 'You’re not clocked in'),
-        h('div', { style: 'margin-top:12px' }, h('button', { onclick: () => startClock('in') }, 'Clock in')));
+        h('div', { style: 'margin-top:12px' }, h('button', { onclick: () => startClock('in') }, 'Clock in')),
+        h('button', { class: 'linkbtn', onclick: missedSheet }, 'Worked but couldn’t clock in?'));
     }
     const money = h('div', { class: 'card' },
       h('div', { class: 'label' }, 'You can take now'),
@@ -291,6 +300,51 @@
         }
       }
     }
+  }
+
+  // ---------- time fixes ----------
+  const localInput = d => new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+
+  async function sendFix(body, err) {
+    try {
+      await api('/api/worker/corrections', { method: 'POST', body: JSON.stringify(body) });
+      sheet(h('h2', {}, 'Sent to your manager'), h('div', { class: 'ok' }, 'They\u2019ll check it. You\u2019re paid for the time once they approve it.'),
+        h('button', { onclick: () => { closeSheet(); load(); } }, 'Done'));
+    } catch (e) { err.replaceChildren(h('div', { class: 'note' }, e.message)); }
+  }
+
+  function forgotSheet() {
+    const left = h('input', { type: 'datetime-local', min: localInput(new Date(me.clockedInSince)), max: localInput(new Date()), 'aria-label': 'When you left' });
+    const note = h('textarea', { placeholder: 'What happened? e.g. My phone died at 3pm', 'aria-label': 'What happened' });
+    const err = h('div');
+    sheet(h('h2', {}, 'Forgot to clock out'),
+      h('p', { class: 'muted' }, 'You clocked in at ' + time(me.clockedInSince) + ' on ' + day(me.clockedInSince) + '. When did you leave?'),
+      left, note, err,
+      h('div', { class: 'stack' }, h('button', { onclick: () => {
+        if (!left.value) return err.replaceChildren(h('div', { class: 'note' }, 'Choose when you left.'));
+        sendFix({ kind: 'FORGOT_OUT', endedAt: new Date(left.value).toISOString(), note: note.value }, err);
+      } }, 'Send to my manager'), h('button', { class: 'secondary', onclick: closeSheet }, 'Cancel')));
+  }
+
+  function missedSheet() {
+    const today = new Date();
+    const site = h('select', { 'aria-label': 'Site' }, ...me.sites.map(s => h('option', { value: s.id }, s.name)));
+    const date = h('input', { type: 'date', max: localInput(today).slice(0, 10), min: localInput(new Date(today - 30 * 86400000)).slice(0, 10), 'aria-label': 'Date' });
+    const from = h('input', { type: 'time', value: '07:00', 'aria-label': 'Started' });
+    const to = h('input', { type: 'time', value: '16:00', 'aria-label': 'Finished' });
+    const note = h('textarea', { placeholder: 'What happened? e.g. No signal at the site all day', 'aria-label': 'What happened' });
+    const err = h('div');
+    sheet(h('h2', {}, 'Worked but couldn\u2019t clock in'),
+      h('p', { class: 'muted' }, 'Tell your manager when you worked. You\u2019re paid once they approve it.'),
+      site, date, h('div', { style: 'display:flex;gap:10px' }, h('label', { class: 'small muted', style: 'flex:1' }, 'Started', from), h('label', { class: 'small muted', style: 'flex:1' }, 'Finished', to)),
+      note, err,
+      h('div', { class: 'stack' }, h('button', { onclick: () => {
+        if (!date.value) return err.replaceChildren(h('div', { class: 'note' }, 'Choose the day you worked.'));
+        const start = new Date(date.value + 'T' + from.value);
+        let end = new Date(date.value + 'T' + to.value);
+        if (end <= start) end = new Date(end.getTime() + 86400000); // worked past midnight
+        sendFix({ kind: 'MISSED_SHIFT', siteId: site.value, startedAt: start.toISOString(), endedAt: end.toISOString(), note: note.value }, err);
+      } }, 'Send to my manager'), h('button', { class: 'secondary', onclick: closeSheet }, 'Cancel')));
   }
 
   function placeholderPhoto() {
@@ -416,10 +470,22 @@
 
   // ---------- history ----------
   async function loadHistory() {
-    const list = await api('/api/worker/payouts');
+    const [list, slips, myFixes] = await Promise.all([api('/api/worker/payouts'), api('/api/worker/payslips'), api('/api/worker/corrections')]);
+    const monthName = p => new Date(p + '-01T12:00:00Z').toLocaleDateString('en-ZA', { month: 'long', year: 'numeric' });
+    const payslipCard = h('div', { class: 'card' }, h('h3', {}, 'Payslips'),
+      ...(slips.length ? slips.map(s => h('a', { class: 'list-item', href: '/app/payslip.html?period=' + s.period },
+        h('div', { class: 'top' }, h('span', {}, monthName(s.period)), h('b', { class: 'num' }, R(s.totalPaid))),
+        h('div', { class: 'small muted' }, (s.status === 'APPROVED' ? 'Paid' : 'Payday still to come') + ' \u00b7 gross ' + R(s.gross))))
+        : [h('div', { class: 'muted' }, 'Your first payslip appears when the month is closed.')]));
+    const fixWords = { PENDING: 'Waiting for your manager', APPROVED: 'Approved, paid', REJECTED: 'Not approved', CANCELLED: 'Not needed, you clocked out' };
+    const fixCard = myFixes.length ? h('div', { class: 'card' }, h('h3', {}, 'Time fixes'), ...myFixes.map(f => h('div', { class: 'list-item' },
+      h('div', { class: 'top' }, h('span', {}, f.kind === 'FORGOT_OUT' ? 'Forgot to clock out' : 'Couldn\u2019t clock in'),
+        h('span', { class: 'small ' + ({ PENDING: 'PENDING', APPROVED: 'SETTLED', REJECTED: 'FAILED' }[f.status] || 'muted') }, fixWords[f.status])),
+      h('div', { class: 'small muted' }, day(f.startedAt) + ', ' + time(f.startedAt) + '\u2013' + time(f.endedAt) + ' at ' + f.siteName),
+      f.decisionNote && f.status !== 'CANCELLED' ? h('div', { class: 'small' }, 'Manager: ' + f.decisionNote) : null))) : null;
     const kind = { ADVANCE: 'Early pay', BOUNTY: 'Open shift, paid in full', ESSENTIAL: 'Bought', MILESTONE: 'Project milestone' };
     const status = { SETTLED: 'Paid', PENDING: 'Sending…', FAILED: 'Failed, money returned' };
-    $('tab-history').replaceChildren(h('div', { class: 'card' }, h('h3', {}, 'Money you’ve had'),
+    $('tab-history').replaceChildren(payslipCard, fixCard || '', h('div', { class: 'card' }, h('h3', {}, 'Money you’ve had'),
       ...(list.length ? list.map(p => h('div', { class: 'list-item' },
         h('div', { class: 'top' }, h('span', {}, p.kind === 'ESSENTIAL' ? p.product : kind[p.kind]), h('b', { class: 'num' }, R(p.amount))),
         h('div', { class: 'small' }, h('span', { class: 'muted' }, day(p.createdAt) + ' ' + time(p.createdAt) + ' · '), h('span', { class: p.status }, status[p.status]),

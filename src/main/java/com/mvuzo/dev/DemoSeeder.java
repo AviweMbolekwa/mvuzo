@@ -7,6 +7,9 @@ import com.mvuzo.payout.PayoutService;
 import com.mvuzo.employer.ProjectService;
 import com.mvuzo.work.ClockService;
 import com.mvuzo.work.OpenShiftService;
+import com.mvuzo.work.CorrectionService;
+import com.mvuzo.payroll.PayrollService;
+import java.time.YearMonth;
 import com.mvuzo.work.ClockService.ClockRequest;
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -43,14 +46,14 @@ public class DemoSeeder implements ApplicationRunner {
     private static final double SITE_LAT = -33.9022;
     private static final double SITE_LNG = 18.6290;
 
-    private record Person(String name, String rate, LocalDate dob, String bank, String last4) {}
+    private record Person(String name, String occupation, String rate, LocalDate dob, String bank, String last4) {}
 
     private static final List<Person> PEOPLE = List.of(
-            new Person("Thandiwe Nkosi", "38.00", LocalDate.of(1994, 5, 12), "Capitec", "4821"),
-            new Person("Sipho Dlamini", "42.00", LocalDate.of(1989, 9, 3), "FNB", "1937"),
-            new Person("Lerato Mokoena", "40.00", LocalDate.of(1997, 1, 22), "Standard Bank", "5502"),
-            new Person("Johan van Wyk", "35.00", LocalDate.of(1985, 11, 30), "Absa", "0000"),
-            new Person("Naledi Khumalo", "120.00", LocalDate.of(1983, 7, 18), "Nedbank", "7714"));
+            new Person("Thandiwe Nkosi", "General worker", "38.00", LocalDate.of(1994, 5, 12), "Capitec", "4821"),
+            new Person("Sipho Dlamini", "Bricklayer", "42.00", LocalDate.of(1989, 9, 3), "FNB", "1937"),
+            new Person("Lerato Mokoena", "Bricklayer", "40.00", LocalDate.of(1997, 1, 22), "Standard Bank", "5502"),
+            new Person("Johan van Wyk", "General worker", "35.00", LocalDate.of(1985, 11, 30), "Absa", "0000"),
+            new Person("Naledi Khumalo", "Site supervisor", "120.00", LocalDate.of(1983, 7, 18), "Nedbank", "7714"));
 
     private final Directory directory;
     private final ClockService clockService;
@@ -58,10 +61,15 @@ public class DemoSeeder implements ApplicationRunner {
     private final Clock clock;
     private final OpenShiftService openShifts;
     private final ProjectService projects;
+    private final PayrollService payroll;
+    private final CorrectionService corrections;
     private final Random random = new Random(42);
 
     public DemoSeeder(Directory directory, ClockService clockService, PayoutService payouts, Clock clock,
-                      OpenShiftService openShifts, ProjectService projects) {
+                      OpenShiftService openShifts, ProjectService projects, PayrollService payroll,
+                      CorrectionService corrections) {
+        this.payroll = payroll;
+        this.corrections = corrections;
         this.directory = directory;
         this.clockService = clockService;
         this.payouts = payouts;
@@ -79,6 +87,7 @@ public class DemoSeeder implements ApplicationRunner {
         var employer = directory.createEmployer("Karoo Build Co (demo)", new BigDecimal("0.5000"),
                 new BigDecimal("10.00"), new BigDecimal("50.00"));
         UUID emp = employer.value().id();
+        directory.updateAddress(emp, "4 Demo Road, Bellville, 7530 (made-up address)");
         Directory.Site site = directory.createSite(emp, "Bellville yard", SITE_LAT, SITE_LNG, 150);
 
         StringBuilder creds = new StringBuilder("""
@@ -88,7 +97,7 @@ public class DemoSeeder implements ApplicationRunner {
                 """).append(employer.secret()).append("\n\nWorker app links (open one on a phone or in a private window):\n");
         List<UUID> workers = new ArrayList<>();
         for (Person p : PEOPLE) {
-            var created = directory.createWorker(emp, p.name(), new BigDecimal(p.rate()), new BigDecimal("176"),
+            var created = directory.createWorker(emp, p.name(), p.occupation(), new BigDecimal(p.rate()), new BigDecimal("176"),
                     p.dob(), p.bank(), p.last4());
             workers.add(created.value().id());
             creds.append(String.format("%-16s http://localhost:8080/app/#t=%s%n", p.name(), created.secret()));
@@ -109,6 +118,21 @@ public class DemoSeeder implements ApplicationRunner {
                     shifts++;
                 }
             }
+        }
+
+        // Last month is closed and paid, so everyone has a payslip
+        YearMonth lastMonth = Times.period(now).minusMonths(1);
+        payroll.lock(emp, lastMonth);
+        payroll.approve(emp, lastMonth);
+
+        // Johan says he worked last Saturday but his phone didn't record it; the manager hasn't decided yet
+        LocalDate saturday = today.minusDays(1);
+        while (saturday.getDayOfWeek() != DayOfWeek.SATURDAY) saturday = saturday.minusDays(1);
+        try {
+            corrections.missedShift(workers.get(3), site.id(), at(saturday, LocalTime.of(7, 0)),
+                    at(saturday, LocalTime.of(13, 0)), "Came in for the Saturday delivery, my phone was off all day");
+        } catch (ApiException e) {
+            log.info("Skipped the demo time fix: {}", e.getMessage());
         }
 
         // A clock-in attempt from 2.4 km away, which the geofence rejects

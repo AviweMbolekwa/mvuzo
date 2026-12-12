@@ -178,6 +178,12 @@ public class PayrollService {
         if (pending != null && pending > 0) {
             blockers.add(pending + " early payout(s) are still being processed.");
         }
+        Long fixes = jdbc.queryForObject("""
+                select count(*) from time_correction where employer_id = ? and pay_period = ? and status = 'PENDING'""",
+                Long.class, employerId, period.toString());
+        if (fixes != null && fixes > 0) {
+            blockers.add(fixes + " time fix(es) from workers are waiting for your decision.");
+        }
         return blockers;
     }
 

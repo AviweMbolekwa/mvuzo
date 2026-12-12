@@ -10,6 +10,11 @@ It also covers the money that doesn't wait for payday:
 - **Essentials with no fee.** Airtime, data, prepaid electricity or a grocery voucher, bought from wages already earned.
 - **Project budgets.** The employer sets a budget aside for a job. When a manager verifies a milestone, the workers on it are paid their share straight away.
 
+And the two things workers ask about most:
+
+- **Payslips.** Each closed month gives every worker a payslip in the app, which they can save or print. It shows what section 33 of the Basic Conditions of Employment Act asks for: employer name and address, the worker's name and occupation, the period, pay, each deduction and what it's for, what was actually paid, the rate and the hours.
+- **Fixing missed time.** "I forgot to clock out" or "I worked but couldn't clock in" goes to the manager with the worker's reason. Nothing is paid until the manager approves it, and an approved fix is paid through the same code as a normal clock-out.
+
 The repo holds the engine (Java 21, Spring Boot 3, PostgreSQL), a worker phone app and an employer dashboard. Payouts and vouchers are simulated, so no real money moves.
 
 ## Run it
@@ -18,7 +23,7 @@ The repo holds the engine (Java 21, Spring Boot 3, PostgreSQL), a worker phone a
 ./run.sh
 ```
 
-Then open http://localhost:8080 for the employer dashboard. The first start downloads PostgreSQL 16 into the project and loads a demo company: five workers, last month's and this month's shifts, early payouts, one rejected clock-in, two open shifts and a project with one milestone paid. The employer key and each worker's app link are written to `data/demo-credentials.txt`.
+Then open http://localhost:8080 for the employer dashboard. The first start downloads PostgreSQL 16 into the project and loads a demo company: five workers, last month's and this month's shifts, last month's payroll closed and paid (so every worker has a payslip), early payouts, one rejected clock-in, a time fix waiting for the manager, two open shifts and a project with one milestone paid. The employer key and each worker's app link are written to `data/demo-credentials.txt`.
 
 The worker app is at http://localhost:8080/app/. Phones only allow GPS and the camera over HTTPS, so to use a real phone on the same Wi-Fi:
 
@@ -31,7 +36,7 @@ In the demo, the app also offers "pretend I'm at the site" and a placeholder pho
 Needs Java 21 and Maven. No Docker or database install.
 
 ```bash
-mvn test   # 22 tests, against a real PostgreSQL
+mvn test   # 27 tests, against a real PostgreSQL
 ```
 
 ## How the money moves
@@ -66,6 +71,7 @@ PostgreSQL enforces this. A deferred constraint trigger rejects any transaction 
 - **Essentials:** come out of the same limit as early pay, with no fee. Phone numbers, meter numbers and amounts are checked before anything is issued.
 - **Projects:** milestones can't add up to more than the budget. A milestone is split equally between its workers (the first gets any odd cent). A project can't close while one of its payouts is in flight.
 - **Month end:** a month can't be locked until it has ended, nobody is still clocked in from it, and no payout is still in flight. Locking recalculates PAYE on the month's actual gross, posts the difference and, for employers who pay it, posts SDL. The payroll screen shows the EMP201 total (PAYE, both halves of UIF, SDL) and its due date: the 7th of the next month, or the Friday before when that's a weekend.
+- **Time fixes:** the end time can't be in the future, a shift can't be longer than 16 hours, and a fix can't overlap time already recorded or reach back more than 31 days. Clocking out in the app cancels a waiting "forgot to clock out" request, so a shift is never paid twice. A month with fixes still waiting can't be locked, and a fix can't be added to a month that's already locked.
 - **Lost phone:** the employer can issue a new app link, which stops the old one working, or deactivate a worker who isn't on shift.
 
 Tax figures are SARS's 2027 tax year (1 March 2026 – 28 February 2027), from [Rates of Tax for Individuals](https://www.sars.gov.za/tax-rates/income-tax/rates-of-tax-for-individuals/). The UIF ceiling is R17,712 a month.
@@ -80,11 +86,15 @@ Employer endpoints take `X-Api-Key`. Worker endpoints take `Authorization: Beare
 | `GET /api/worker/me`, `/balance` | Profile and earnings: earned, paid in full, taken early, available now, still coming on payday |
 | `POST /api/worker/payouts` | `{amount}` plus an `Idempotency-Key` header |
 | `GET /api/worker/open-shifts`, `POST …/{id}/claim` | Shifts on offer and the worker's own; take one |
+| `GET`, `POST /api/worker/corrections` | The worker's time fixes; ask for one: `{kind: FORGOT_OUT, endedAt, note}` or `{kind: MISSED_SHIFT, siteId, startedAt, endedAt, note}` |
+| `GET /api/worker/payslips`, `/payslips/{yyyy-mm}` | Closed months, and the payslip for one |
 | `GET`, `POST /api/worker/essentials` | The catalogue; buy `{type, network, recipient, amount}` with an `Idempotency-Key` |
 | `GET /api/employer/dashboard` | Who's on site, workers' balances, clock-in activity, payouts |
 | `POST /api/employer/workers`, `/sites` | Add a worker (returns their token once) or a geofenced site |
 | `POST /api/employer/workers/{id}/reset-token`, `/active` | New app link; deactivate or reactivate |
-| `POST /api/employer/settings` | Early-pay limit, fee, minimum, SDL |
+| `POST /api/employer/settings` | Early-pay limit, fee, minimum, SDL, the address printed on payslips |
+| `GET /api/employer/corrections`, `POST …/{id}/approve`, `…/{id}/reject` | Time fixes; a rejection needs a reason the worker can see |
+| `GET /api/employer/payslips/{yyyy-mm}/{workerId}` | A worker's payslip |
 | `GET`, `POST /api/employer/open-shifts`, `POST …/{id}/cancel` | Post an urgent shift with a bonus |
 | `GET`, `POST /api/employer/projects` | Set a budget aside |
 | `POST /api/employer/projects/{id}/milestones`, `…/{m}/verify`, `…/{m}/cancel`, `/close` | Milestones, payment on verification, return of what's left |
@@ -100,6 +110,7 @@ Employer endpoints take `X-Api-Key`. Worker endpoints take `Authorization: Beare
 - **Payouts:** the bank is a stand-in that calls the webhook back after 1.5 seconds. Accounts ending in 0000 fail, so the reversal path can be seen. A real launch needs a licensed payment partner and a check of how South African rules treat earned-wage access.
 - **Selfies:** stored and checked for reuse, but not matched against the worker's face.
 - **PAYE:** salary-only. No medical aid credits, retirement fund deductions or directives. Bonuses and milestones are taxed at the worker's effective rate during the month and trued up at month end like the rest of their pay.
+- **Overtime:** every hour is paid at the ordinary rate. Overtime, Sunday and public-holiday rates aren't calculated; the payslip shows Sunday hours and says so.
 - **Notifications:** the app shows a browser notification for new open shifts while it's open. Push to a closed app would need a push service.
 - **Bank file:** plain CSV, not a bank's bulk-payment format.
 - **GPS:** a rooted phone can fake its location. The geofence raises the bar but doesn't remove the risk.
@@ -108,14 +119,14 @@ Employer endpoints take `X-Api-Key`. Worker endpoints take `Authorization: Beare
 
 ```
 src/main/java/com/mvuzo/
-  work/      clock-in/out, geofence, selfies, open shifts, worker API
+  work/      clock-in/out, geofence, selfies, open shifts, time fixes, worker API
   pay/       SARS tax table, PAYE, UIF, earnings postings
   ledger/    double-entry ledger
   payout/    early payouts, instant payouts, essentials, bank provider, signed webhooks
-  payroll/   month-end lock, SDL, EMP201, approve, bank file
+  payroll/   month-end lock, SDL, EMP201, approve, bank file, payslips
   employer/  employers, sites, workers, projects, dashboard API
   dev/       demo data
 src/main/resources/db/migration/   schema, ledger triggers
 src/main/resources/static/         employer dashboard
-src/main/resources/static/app/     worker phone app (installable PWA)
+src/main/resources/static/app/     worker phone app (installable PWA) and the printable payslip
 ```

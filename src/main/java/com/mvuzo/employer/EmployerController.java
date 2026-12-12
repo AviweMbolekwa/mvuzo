@@ -44,7 +44,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/employer")
 public class EmployerController {
 
-    public record NewWorker(@NotBlank String fullName, @NotNull @Positive BigDecimal hourlyRate,
+    public record NewWorker(@NotBlank String fullName, String occupation, @NotNull @Positive BigDecimal hourlyRate,
                             @Positive BigDecimal expectedMonthlyHours, @NotNull @Past LocalDate dateOfBirth,
                             @NotBlank String bankName, @NotNull @Pattern(regexp = "\\d{4}") String accountLast4) {}
 
@@ -118,13 +118,14 @@ public class EmployerController {
 
     public record Settings(@NotNull @DecimalMin("0") @DecimalMax("1") BigDecimal advanceLimitPct,
                            @NotNull @DecimalMin("0") @DecimalMax("100") BigDecimal payoutFee,
-                           @NotNull @DecimalMin("1") BigDecimal minPayout, boolean sdlLiable) {}
+                           @NotNull @DecimalMin("1") BigDecimal minPayout, boolean sdlLiable, String address) {}
 
     @PostMapping("/settings")
     Directory.Employer settings(@RequestAttribute(AuthFilter.EMPLOYER_ID) UUID employerId,
                                 @Valid @RequestBody Settings req) {
-        return directory.updateSettings(employerId, req.advanceLimitPct(), Money.round(req.payoutFee()),
+        directory.updateSettings(employerId, req.advanceLimitPct(), Money.round(req.payoutFee()),
                 Money.round(req.minPayout()), req.sdlLiable());
+        return req.address() == null ? directory.employer(employerId) : directory.updateAddress(employerId, req.address());
     }
 
     @GetMapping("/workers")
@@ -148,7 +149,7 @@ public class EmployerController {
     @ResponseStatus(HttpStatus.CREATED)
     Map<String, Object> addWorker(@RequestAttribute(AuthFilter.EMPLOYER_ID) UUID employerId,
                                   @Valid @RequestBody NewWorker req) {
-        var created = directory.createWorker(employerId, req.fullName().trim(), Money.round(req.hourlyRate()),
+        var created = directory.createWorker(employerId, req.fullName().trim(), req.occupation(), Money.round(req.hourlyRate()),
                 req.expectedMonthlyHours() == null ? new BigDecimal("160") : req.expectedMonthlyHours(),
                 req.dateOfBirth(), req.bankName().trim(), req.accountLast4());
         return Map.of("worker", created.value(), "token", created.secret(),

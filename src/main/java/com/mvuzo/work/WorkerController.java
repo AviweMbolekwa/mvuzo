@@ -2,7 +2,12 @@ package com.mvuzo.work;
 
 import com.mvuzo.auth.AuthFilter;
 import com.mvuzo.employer.Directory;
+import com.mvuzo.common.ApiException;
 import com.mvuzo.common.Money;
+import com.mvuzo.common.Times;
+import com.mvuzo.payroll.PayslipService;
+import java.time.Instant;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import com.mvuzo.config.MvuzoProperties;
 import com.mvuzo.pay.Earnings;
 import com.mvuzo.pay.PayCalculator;
@@ -34,6 +39,9 @@ public class WorkerController {
 
     public record PayoutRequest(@NotNull BigDecimal amount) {}
 
+    public record TimeFixRequest(@NotNull String kind, UUID siteId, Instant startedAt, @NotNull Instant endedAt,
+                                 String note) {}
+
     public record EssentialRequest(@NotNull String type, String network, String recipient, @NotNull BigDecimal amount) {}
 
     private final ClockService clock;
@@ -43,10 +51,15 @@ public class WorkerController {
     private final Earnings earnings;
     private final PayCalculator pay;
     private final MvuzoProperties props;
+    private final CorrectionService corrections;
+    private final PayslipService payslips;
 
     public WorkerController(ClockService clock, PayoutService payouts, Directory directory, OpenShiftService openShifts,
-                            Earnings earnings, PayCalculator pay, MvuzoProperties props) {
+                            Earnings earnings, PayCalculator pay, MvuzoProperties props, CorrectionService corrections,
+                            PayslipService payslips) {
         this.props = props;
+        this.corrections = corrections;
+        this.payslips = payslips;
         this.clock = clock;
         this.payouts = payouts;
         this.directory = directory;
@@ -110,6 +123,37 @@ public class WorkerController {
     @PostMapping("/open-shifts/{id}/claim")
     OpenShiftService.OpenShift claim(@RequestAttribute(AuthFilter.WORKER_ID) UUID workerId, @PathVariable UUID id) {
         return openShifts.claim(workerId, id);
+    }
+
+    @GetMapping("/corrections")
+    List<CorrectionService.Correction> corrections(@RequestAttribute(AuthFilter.WORKER_ID) UUID workerId) {
+        return corrections.forWorker(workerId);
+    }
+
+    @PostMapping("/corrections")
+    @ResponseStatus(HttpStatus.CREATED)
+    CorrectionService.Correction askForFix(@RequestAttribute(AuthFilter.WORKER_ID) UUID workerId,
+                                           @Valid @RequestBody TimeFixRequest req) {
+        return switch (req.kind()) {
+            case "FORGOT_OUT" -> corrections.forgotClockOut(workerId, req.endedAt(), req.note());
+            case "MISSED_SHIFT" -> {
+                if (req.siteId() == null || req.startedAt() == null) {
+                    throw ApiException.badRequest("missing", "Choose the site and the time you started.");
+                }
+                yield corrections.missedShift(workerId, req.siteId(), req.startedAt(), req.endedAt(), req.note());
+            }
+            default -> throw ApiException.badRequest("bad_kind", "kind must be FORGOT_OUT or MISSED_SHIFT");
+        };
+    }
+
+    @GetMapping("/payslips")
+    List<PayslipService.Summary> payslips(@RequestAttribute(AuthFilter.WORKER_ID) UUID workerId) {
+        return payslips.list(workerId);
+    }
+
+    @GetMapping("/payslips/{period}")
+    PayslipService.Payslip payslip(@RequestAttribute(AuthFilter.WORKER_ID) UUID workerId, @PathVariable String period) {
+        return payslips.forWorker(workerId, Times.parsePeriod(period));
     }
 
     @GetMapping("/essentials")

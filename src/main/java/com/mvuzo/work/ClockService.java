@@ -127,21 +127,43 @@ public class ClockService {
             return ClockResult.rejected(reason, eventId, open.id(), distance);
         }
         selfies.save(selfie);
+        // A fix the worker asked for is no longer needed once they clock out themselves
+        jdbc.update("""
+                update time_correction set status = 'CANCELLED', decided_at = ?, decision_note = 'Clocked out in the app'
+                where session_id = ? and status = 'PENDING'""", Times.db(at), open.id());
+        return finish(worker, site, open, at, eventId, null, distance);
+    }
 
+    /**
+     * Ends a session and posts its pay. Used by clock-out and by an approved time correction. When
+     * {@code open.id()} is null the whole session comes from a correction and is inserted already closed.
+     */
+    ClockResult finish(Worker worker, Site site, OpenSession open, Instant at, UUID eventId, UUID correctionId,
+                       double distance) {
         int minutes = (int) Duration.between(open.startedAt(), at).toMinutes();
         YearMonth period = Times.period(at);
         SessionPay p = earnings.forMinutes(worker, minutes, period);
 
-        jdbc.update("""
-                update work_session set clock_out_id = ?, ended_at = ?, minutes = ?, pay_period = ?,
-                       gross = ?, paye = ?, uif = ?, net = ?
-                where id = ?""", eventId, Times.db(at), minutes, period.toString(),
-                p.gross(), p.paye(), p.uif(), p.net(), open.id());
-
-        earnings.post(worker, "SHIFT_EARNED", open.id(), worker.fullName() + ": " + minutes + " min at " + site.name(), p);
+        UUID sessionId = open.id();
+        if (sessionId == null) {
+            sessionId = jdbc.queryForObject("""
+                    insert into work_session(worker_id, site_id, correction_id, started_at, ended_at, minutes,
+                                             pay_period, gross, paye, uif, net)
+                    values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) returning id""", UUID.class,
+                    worker.id(), site.id(), correctionId, Times.db(open.startedAt()), Times.db(at), minutes,
+                    period.toString(), p.gross(), p.paye(), p.uif(), p.net());
+        } else {
+            jdbc.update("""
+                    update work_session set clock_out_id = ?, correction_id = coalesce(?, correction_id), ended_at = ?,
+                           minutes = ?, pay_period = ?, gross = ?, paye = ?, uif = ?, net = ?
+                    where id = ?""", eventId, correctionId, Times.db(at), minutes, period.toString(),
+                    p.gross(), p.paye(), p.uif(), p.net(), sessionId);
+        }
+        String how = correctionId == null ? "" : " (time fixed by manager)";
+        earnings.post(worker, "SHIFT_EARNED", sessionId, worker.fullName() + ": " + minutes + " min at " + site.name() + how, p);
 
         if (open.openShiftId() == null) {
-            return new ClockResult(true, null, eventId, open.id(), distance, p, null, null, null);
+            return new ClockResult(true, null, eventId, sessionId, distance, p, null, null, null);
         }
         // A claimed open shift: add the bonus and pay all of it now
         jdbc.update("update open_shift set status = 'COMPLETED' where id = ?", open.openShiftId());
@@ -151,9 +173,9 @@ public class ClockService {
                         worker.fullName() + " open-shift bonus")
                 : null;
         BigDecimal instant = p.net().add(bonus == null ? BigDecimal.ZERO : bonus.net());
-        UUID payoutId = payouts.createInstant(worker, instant, "BOUNTY", "bounty:" + open.id(), null,
+        UUID payoutId = payouts.createInstant(worker, instant, "BOUNTY", "bounty:" + sessionId, null,
                 worker.fullName() + " open shift paid in full R" + instant);
-        return new ClockResult(true, null, eventId, open.id(), distance, p, open.openShiftId(), bonus, payoutId);
+        return new ClockResult(true, null, eventId, sessionId, distance, p, open.openShiftId(), bonus, payoutId);
     }
 
     private String verify(Worker worker, Site site, ClockRequest req, double distance, SelfieStore.Selfie selfie) {

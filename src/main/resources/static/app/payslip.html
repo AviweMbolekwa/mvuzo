@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1f5d4c">
+<link rel="icon" href="/app/icon.svg">
+<title>Payslip · Mvuzo</title>
+<style>
+  :root { --paper: #f6f5f1; --card: #fffefb; --ink: #1d1f1c; --muted: #6b6e66; --rule: #e3e1da; --accent: #1f5d4c; --warn: #9a3b1d; }
+  [hidden] { display: none !important; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; -webkit-font-smoothing: antialiased; }
+  .bar { max-width: 720px; margin: 0 auto; padding: 14px 16px; display: flex; gap: 10px; align-items: center; }
+  .bar a { color: var(--accent); text-decoration: none; font-weight: 500; }
+  .bar .spacer { flex: 1; }
+  button { font: inherit; border: 1px solid var(--rule); background: var(--card); padding: 8px 14px; border-radius: 8px; cursor: pointer; }
+  .slip { max-width: 720px; margin: 0 auto 40px; background: var(--card); border: 1px solid var(--rule); border-radius: 12px; padding: 28px; }
+  .head { display: flex; justify-content: space-between; gap: 20px; flex-wrap: wrap; padding-bottom: 18px; border-bottom: 2px solid var(--ink); }
+  h1 { font-size: 20px; margin: 0 0 2px; letter-spacing: -0.01em; }
+  .muted { color: var(--muted); }
+  .small { font-size: 12px; }
+  .right { text-align: right; }
+  .who { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px 20px; padding: 16px 0; border-bottom: 1px solid var(--rule); }
+  .who div b { display: block; font-weight: 600; }
+  .who div span { font-size: 12px; color: var(--muted); }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 20px 0 6px; font-weight: 600; }
+  table { width: 100%; border-collapse: collapse; }
+  td { padding: 7px 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  td.amt { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; padding-left: 16px; }
+  td .detail { display: block; font-size: 12px; color: var(--muted); }
+  tr.total td { font-weight: 650; border-bottom: 0; border-top: 1px solid var(--ink); }
+  .net { display: flex; justify-content: space-between; align-items: baseline; margin-top: 22px; padding: 16px; background: #e5efe9; border-radius: 10px; }
+  .net b { font-size: 26px; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 28px; }
+  .notes { margin-top: 20px; font-size: 12px; color: var(--muted); }
+  .notes p { margin: 4px 0; }
+  .error { max-width: 720px; margin: 20vh auto; text-align: center; color: var(--warn); }
+  @media (max-width: 560px) { .slip { padding: 18px; border-radius: 0; border-left: 0; border-right: 0; } .cols { grid-template-columns: 1fr; } }
+  @media print {
+    body { background: #fff; }
+    .bar { display: none; }
+    .slip { border: 0; padding: 0; margin: 0; max-width: none; }
+    .net { background: none; border: 1px solid var(--ink); }
+  }
+</style>
+</head>
+<body>
+<div class="bar">
+  <a id="back" href="/app/#history">&larr; Back</a>
+  <span class="spacer"></span>
+  <button id="print" type="button">Save or print</button>
+</div>
+<main id="out"></main>
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  const period = q.get('period'), workerId = q.get('worker');
+  const nf = new Intl.NumberFormat('en-ZA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const R = v => 'R' + nf.format(Number(v || 0));
+  const tz = { timeZone: 'Africa/Johannesburg' };
+  const date = d => new Date(d + (d.length === 10 ? 'T12:00:00Z' : '')).toLocaleDateString('en-ZA', { day: 'numeric', month: 'long', year: 'numeric', ...tz });
+  const out = document.getElementById('out');
+  const h = (tag, attrs = {}, ...kids) => {
+    const n = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+    for (const c of kids.flat()) if (c != null && c !== false) n.append(c instanceof Node ? c : document.createTextNode(c));
+    return n;
+  };
+  document.getElementById('print').addEventListener('click', () => window.print());
+
+  // A worker opens their own payslip; an employer opens one from the payroll screen
+  let url, headers;
+  if (workerId) {
+    document.getElementById('back').href = '/#payroll';
+    url = '/api/employer/payslips/' + period + '/' + workerId;
+    headers = { 'X-Api-Key': sessionStorage.getItem('mvuzo.employerKey') || '' };
+  } else {
+    url = '/api/worker/payslips/' + period;
+    headers = { 'Authorization': 'Bearer ' + (localStorage.getItem('mvuzo.workerToken') || '') };
+  }
+
+  fetch(url, { headers }).then(async r => {
+    const p = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(r.status === 401 ? 'Sign in again to see this payslip.' : (p.message || 'Payslip not available.'));
+    render(p);
+  }).catch(e => out.replaceChildren(h('p', { class: 'error' }, e.message)));
+
+  function rows(lines) {
+    return lines.map(l => h('tr', {}, h('td', {}, l.label, l.detail ? h('span', { class: 'detail' }, l.detail) : null), h('td', { class: 'amt' }, R(l.amount))));
+  }
+
+  function render(p) {
+    const month = new Date(p.period + '-01T12:00:00Z').toLocaleDateString('en-ZA', { month: 'long', year: 'numeric' });
+    document.title = 'Payslip ' + month + ' · ' + p.workerName;
+    const paid = p.status === 'APPROVED' ? 'Paid ' + date(p.approvedAt) : 'Payday still to come';
+    out.replaceChildren(h('article', { class: 'slip' },
+      h('div', { class: 'head' },
+        h('div', {}, h('h1', {}, p.employerName), h('div', { class: 'muted' }, p.employerAddress || 'No address on file')),
+        h('div', { class: 'right' }, h('h1', {}, 'Payslip'), h('div', {}, month), h('div', { class: 'muted small' }, date(p.from) + ' to ' + date(p.to)), h('div', { class: 'small' }, paid))),
+      h('div', { class: 'who' },
+        h('div', {}, h('span', {}, 'Employee'), h('b', {}, p.workerName)),
+        h('div', {}, h('span', {}, 'Occupation'), h('b', {}, p.occupation)),
+        h('div', {}, h('span', {}, 'Employee ref'), h('b', {}, p.workerRef)),
+        h('div', {}, h('span', {}, 'Paid into'), h('b', {}, p.bank)),
+        h('div', {}, h('span', {}, 'Rate'), h('b', {}, R(p.hourlyRate) + ' an hour')),
+        h('div', {}, h('span', {}, 'Hours worked'), h('b', {}, p.hoursWorked + ' h, ' + p.shifts + ' shifts')),
+        h('div', {}, h('span', {}, 'Of which on Sundays'), h('b', {}, p.sundayHours + ' h'))),
+      h('div', { class: 'cols' },
+        h('div', {}, h('h2', {}, 'Earnings'), h('table', {}, ...rows(p.earnings), h('tr', { class: 'total' }, h('td', {}, 'Gross pay'), h('td', { class: 'amt' }, R(p.gross))))),
+        h('div', {}, h('h2', {}, 'Deductions'), h('table', {}, ...rows(p.deductions), h('tr', { class: 'total' }, h('td', {}, 'Total deductions'), h('td', { class: 'amt' }, R(p.totalDeductions)))))),
+      h('h2', {}, 'How your pay reached you'),
+      h('table', {},
+        h('tr', {}, h('td', {}, 'Net pay', h('span', { class: 'detail' }, 'Gross pay less deductions')), h('td', { class: 'amt' }, R(p.netPay))),
+        ...p.paidBeforePayday.map(x => h('tr', {}, h('td', {}, x.label, h('span', { class: 'detail' }, new Date(x.at).toLocaleDateString('en-ZA', { day: 'numeric', month: 'short', ...tz }) + ', before payday')), h('td', { class: 'amt' }, R(x.amount)))),
+        h('tr', {}, h('td', {}, 'Paid on payday', h('span', { class: 'detail' }, 'Into ' + p.bank)), h('td', { class: 'amt' }, R(p.paidOnPayday)))),
+      h('div', { class: 'net' }, h('span', {}, 'Total paid to you for ' + month), h('b', {}, R(p.totalPaid))),
+      h('div', { class: 'cols' },
+        h('div', {}, h('h2', {}, 'Your employer also paid'), h('table', {},
+          h('tr', {}, h('td', {}, 'UIF, employer’s 1%'), h('td', { class: 'amt' }, R(p.employerUif))),
+          +p.employerSdl ? h('tr', {}, h('td', {}, 'Skills Development Levy'), h('td', { class: 'amt' }, R(p.employerSdl))) : null)),
+        h('div', {}, h('h2', {}, 'Tax year to date'), h('table', {},
+          h('tr', {}, h('td', {}, 'Gross pay', h('span', { class: 'detail' }, p.yearToDate.taxYear)), h('td', { class: 'amt' }, R(p.yearToDate.gross))),
+          h('tr', {}, h('td', {}, 'PAYE'), h('td', { class: 'amt' }, R(p.yearToDate.paye))),
+          h('tr', {}, h('td', {}, 'UIF'), h('td', { class: 'amt' }, R(p.yearToDate.uif)))))),
+      h('div', { class: 'notes' }, ...p.notes.map(n => h('p', {}, n)), h('p', {}, 'Demo payslip from Mvuzo. No real money was paid.'))));
+  }
+})();
+</script>
+</body>
+</html>
