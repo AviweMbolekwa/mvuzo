@@ -1,6 +1,12 @@
 spring:
   application:
     name: mvuzo
+  # Browsers check for a newer page on every visit (a 304 when nothing changed), so a deploy shows up straight away
+  web:
+    resources:
+      cache:
+        cachecontrol:
+          no-cache: true
   profiles:
     default: dev
   datasource:

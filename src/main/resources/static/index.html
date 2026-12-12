@@ -67,6 +67,8 @@
   .feed time { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; padding-top: 1px; }
   .feed time .when { display: block; font-size: 11px; }
   .more { padding: 8px 16px; border-top: 1px solid var(--rule); }
+  .feed.scroll { max-height: 360px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; border-radius: 0 0 10px 10px; }
+  .feed.scroll li:last-child { border-bottom: 0; }
   td.small { white-space: nowrap; }
   .feed .why { color: var(--warn); font-size: 12px; }
   .feed li.rejected { background: var(--warn-soft); }
@@ -241,7 +243,10 @@
     const views = { overview, team, fixes: timeFixes, shifts, projects, payroll, settings };
     const focused = document.activeElement && document.activeElement.closest('form');
     if (!force && focused && tab !== 'overview') return; // the background refresh leaves a half-filled form alone
+    // Scrolled lists keep their place when the page redraws
+    const kept = [...document.querySelectorAll('#main .scroll')].map(el => el.scrollTop);
     $('main').replaceChildren(...await (views[tab] || overview)());
+    document.querySelectorAll('#main .scroll').forEach((el, i) => { if (kept[i]) el.scrollTop = kept[i]; });
   }
 
   // ---------- overview ----------
@@ -279,11 +284,11 @@
           section('On site', oneSite ? 'at ' + oneSite : null, h('ul', { class: 'feed' }, ...(dash.onSite.length ? dash.onSite.map(s =>
             h('li', {}, h('time', {}, time(s.since)), h('div', {}, h('span', { class: 'dot' }), s.worker, oneSite ? null : h('span', { class: 'muted' }, ' \u00b7 ' + s.site))))
             : [h('li', { class: 'empty' }, 'Nobody is clocked in')]))),
-          section('Clock-ins', 'rejected attempts are kept', h('ul', { class: 'feed' }, ...firstFew('clockins', dash.activity).map(a => {
+          section('Clock-ins', 'rejected attempts are kept', h('ul', { class: 'feed scroll' }, ...dash.activity.map(a => {
             const body = h('div', {}, a.worker, h('span', { class: 'muted' }, ' \u00b7 ' + (a.kind === 'IN' ? 'in' : 'out') + ' \u00b7 ' + a.distanceM + ' m' + (oneSite ? '' : ' from ' + a.site)));
             if (!a.accepted) body.append(h('div', { class: 'why' }, 'Rejected: ' + a.reason));
             return h('li', a.accepted ? {} : { class: 'rejected' }, h('time', { title: day(a.at) }, stamp(a.at)), body);
-          })), moreButton('clockins', dash.activity))))
+          })))))
     ];
   }
   // Long lists show the latest few; the rest are one click away
