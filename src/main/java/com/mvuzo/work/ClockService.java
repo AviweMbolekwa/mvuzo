@@ -1,18 +1,13 @@
 package com.mvuzo.work;
 
-import static com.mvuzo.ledger.Ledger.credit;
-import static com.mvuzo.ledger.Ledger.debit;
-
 import com.mvuzo.common.ApiException;
-import com.mvuzo.common.Money;
 import com.mvuzo.common.Times;
 import com.mvuzo.employer.Directory;
 import com.mvuzo.employer.Directory.Site;
 import com.mvuzo.employer.Directory.Worker;
-import com.mvuzo.ledger.Ledger;
-import com.mvuzo.ledger.Ledger.Kind;
-import com.mvuzo.pay.PayCalculator;
+import com.mvuzo.pay.Earnings;
 import com.mvuzo.pay.PayCalculator.SessionPay;
+import com.mvuzo.payout.PayoutService;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotBlank;
@@ -23,7 +18,6 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.YearMonth;
-import java.util.List;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -46,23 +40,31 @@ public class ClockService {
             @NotBlank String selfie) {}
 
     public record ClockResult(boolean accepted, String reason, UUID eventId, UUID sessionId,
-                              double distanceM, SessionPay pay) {}
+                              double distanceM, SessionPay pay, UUID openShiftId, SessionPay bonus,
+                              UUID instantPayoutId) {
+
+        static ClockResult rejected(String reason, UUID eventId, UUID sessionId, double distance) {
+            return new ClockResult(false, reason, eventId, sessionId, distance, null, null, null, null);
+        }
+    }
 
     private final JdbcTemplate jdbc;
     private final Clock clock;
     private final Directory directory;
-    private final PayCalculator pay;
-    private final Ledger ledger;
+    private final Earnings earnings;
     private final SelfieStore selfies;
+    private final OpenShiftService openShifts;
+    private final PayoutService payouts;
 
-    public ClockService(JdbcTemplate jdbc, Clock clock, Directory directory, PayCalculator pay, Ledger ledger,
-                        SelfieStore selfies) {
+    public ClockService(JdbcTemplate jdbc, Clock clock, Directory directory, Earnings earnings, SelfieStore selfies,
+                        OpenShiftService openShifts, PayoutService payouts) {
         this.jdbc = jdbc;
         this.clock = clock;
         this.directory = directory;
-        this.pay = pay;
-        this.ledger = ledger;
+        this.earnings = earnings;
         this.selfies = selfies;
+        this.openShifts = openShifts;
+        this.payouts = payouts;
     }
 
     @Transactional
@@ -88,13 +90,17 @@ public class ClockService {
         String reason = verify(worker, site, req, distance, selfie);
         UUID eventId = recordEvent(worker, site, "IN", at, req, distance, selfie, reason);
         if (reason != null) {
-            return new ClockResult(false, reason, eventId, null, distance, null);
+            return ClockResult.rejected(reason, eventId, null, distance);
         }
         selfies.save(selfie);
+        UUID openShiftId = openShifts.claimableAt(workerId, site.id(), at);
         UUID sessionId = jdbc.queryForObject("""
-                insert into work_session(worker_id, site_id, clock_in_id, started_at)
-                values (?, ?, ?, ?) returning id""", UUID.class, workerId, site.id(), eventId, Times.db(at));
-        return new ClockResult(true, null, eventId, sessionId, distance, null);
+                insert into work_session(worker_id, site_id, clock_in_id, started_at, open_shift_id)
+                values (?, ?, ?, ?, ?) returning id""", UUID.class, workerId, site.id(), eventId, Times.db(at), openShiftId);
+        if (openShiftId != null) {
+            jdbc.update("update open_shift set session_id = ? where id = ?", sessionId, openShiftId);
+        }
+        return new ClockResult(true, null, eventId, sessionId, distance, null, openShiftId, null, null);
     }
 
     @Transactional
@@ -118,18 +124,13 @@ public class ClockService {
         }
         UUID eventId = recordEvent(worker, site, "OUT", at, req, distance, selfie, reason);
         if (reason != null) {
-            return new ClockResult(false, reason, eventId, open.id(), distance, null);
+            return ClockResult.rejected(reason, eventId, open.id(), distance);
         }
         selfies.save(selfie);
 
         int minutes = (int) Duration.between(open.startedAt(), at).toMinutes();
         YearMonth period = Times.period(at);
-        BigDecimal uifSoFar = Money.orZero(jdbc.queryForObject(
-                "select sum(uif) from work_session where worker_id = ? and pay_period = ?",
-                BigDecimal.class, workerId, period.toString()));
-        BigDecimal rate = pay.effectivePayeRate(worker.hourlyRate(), worker.expectedMonthlyHours(),
-                worker.dateOfBirth());
-        SessionPay p = pay.forSession(worker.hourlyRate(), minutes, rate, uifSoFar);
+        SessionPay p = earnings.forMinutes(worker, minutes, period);
 
         jdbc.update("""
                 update work_session set clock_out_id = ?, ended_at = ?, minutes = ?, pay_period = ?,
@@ -137,20 +138,22 @@ public class ClockService {
                 where id = ?""", eventId, Times.db(at), minutes, period.toString(),
                 p.gross(), p.paye(), p.uif(), p.net(), open.id());
 
-        if (p.gross().signum() > 0) {
-            UUID emp = worker.employerId();
-            ledger.post("SHIFT_EARNED", open.id(),
-                    worker.fullName() + ": " + minutes + " min at " + site.name(),
-                    List.of(
-                            debit(Ledger.wagesExpense(emp), Kind.EXPENSE, p.gross()),
-                            credit(Ledger.wagesPayable(worker.id()), Kind.LIABILITY, p.net()),
-                            credit(Ledger.payePayable(emp), Kind.LIABILITY, p.paye()),
-                            credit(Ledger.uifPayable(emp), Kind.LIABILITY, p.uif()),
-                            // Employer's matching UIF contribution
-                            debit(Ledger.uifExpense(emp), Kind.EXPENSE, p.uif()),
-                            credit(Ledger.uifPayable(emp), Kind.LIABILITY, p.uif())));
+        earnings.post(worker, "SHIFT_EARNED", open.id(), worker.fullName() + ": " + minutes + " min at " + site.name(), p);
+
+        if (open.openShiftId() == null) {
+            return new ClockResult(true, null, eventId, open.id(), distance, p, null, null, null);
         }
-        return new ClockResult(true, null, eventId, open.id(), distance, p);
+        // A claimed open shift: add the bonus and pay all of it now
+        jdbc.update("update open_shift set status = 'COMPLETED' where id = ?", open.openShiftId());
+        BigDecimal bonusGross = openShifts.bonus(open.openShiftId());
+        SessionPay bonus = bonusGross.signum() > 0
+                ? earnings.recordExtra(worker, "SHIFT_BONUS", open.openShiftId(), bonusGross, at,
+                        worker.fullName() + " open-shift bonus")
+                : null;
+        BigDecimal instant = p.net().add(bonus == null ? BigDecimal.ZERO : bonus.net());
+        UUID payoutId = payouts.createInstant(worker, instant, "BOUNTY", "bounty:" + open.id(), null,
+                worker.fullName() + " open shift paid in full R" + instant);
+        return new ClockResult(true, null, eventId, open.id(), distance, p, open.openShiftId(), bonus, payoutId);
     }
 
     private String verify(Worker worker, Site site, ClockRequest req, double distance, SelfieStore.Selfie selfie) {
@@ -181,11 +184,13 @@ public class ClockService {
                 selfie.sha256(), reason == null, reason);
     }
 
-    record OpenSession(UUID id, UUID siteId, Instant startedAt) {}
+    record OpenSession(UUID id, UUID siteId, Instant startedAt, UUID openShiftId) {}
 
     OpenSession openSession(UUID workerId) {
-        return jdbc.query("select id, site_id, started_at from work_session where worker_id = ? and ended_at is null",
+        return jdbc.query(
+                "select id, site_id, started_at, open_shift_id from work_session where worker_id = ? and ended_at is null",
                 (rs, i) -> new OpenSession(rs.getObject("id", UUID.class), rs.getObject("site_id", UUID.class),
-                        Times.instant(rs, "started_at")), workerId).stream().findFirst().orElse(null);
+                        Times.instant(rs, "started_at"), rs.getObject("open_shift_id", UUID.class)), workerId)
+                .stream().findFirst().orElse(null);
     }
 }

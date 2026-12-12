@@ -115,6 +115,34 @@ public class EmployerController {
         return body;
     }
 
+    public record Settings(@NotNull @DecimalMin("0") @DecimalMax("1") BigDecimal advanceLimitPct,
+                           @NotNull @DecimalMin("0") @DecimalMax("100") BigDecimal payoutFee,
+                           @NotNull @DecimalMin("1") BigDecimal minPayout, boolean sdlLiable) {}
+
+    @PostMapping("/settings")
+    Directory.Employer settings(@RequestAttribute(AuthFilter.EMPLOYER_ID) UUID employerId,
+                                @Valid @RequestBody Settings req) {
+        return directory.updateSettings(employerId, req.advanceLimitPct(), Money.round(req.payoutFee()),
+                Money.round(req.minPayout()), req.sdlLiable());
+    }
+
+    @GetMapping("/workers")
+    List<Directory.Worker> workers(@RequestAttribute(AuthFilter.EMPLOYER_ID) UUID employerId) {
+        return directory.workers(employerId);
+    }
+
+    @PostMapping("/workers/{id}/reset-token")
+    Map<String, Object> resetToken(@RequestAttribute(AuthFilter.EMPLOYER_ID) UUID employerId, @PathVariable UUID id) {
+        return Map.of("token", directory.resetWorkerToken(employerId, id),
+                "note", "The old link stopped working. Send the worker this new one.");
+    }
+
+    @PostMapping("/workers/{id}/active")
+    Directory.Worker setActive(@RequestAttribute(AuthFilter.EMPLOYER_ID) UUID employerId, @PathVariable UUID id,
+                               @RequestBody Map<String, Boolean> body) {
+        return directory.setActive(employerId, id, Boolean.TRUE.equals(body.get("active")));
+    }
+
     @PostMapping("/workers")
     @ResponseStatus(HttpStatus.CREATED)
     Map<String, Object> addWorker(@RequestAttribute(AuthFilter.EMPLOYER_ID) UUID employerId,

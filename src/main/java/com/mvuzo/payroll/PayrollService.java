@@ -13,7 +13,9 @@ import com.mvuzo.ledger.Ledger.Kind;
 import com.mvuzo.pay.PayCalculator;
 import java.math.BigDecimal;
 import java.time.Clock;
+import java.time.DayOfWeek;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.List;
@@ -36,7 +38,12 @@ public class PayrollService {
                        BigDecimal netDue) {}
 
     public record Run(String period, String status, Instant lockedAt, Instant approvedAt, List<Line> lines,
-                      Totals totals, List<String> blockers) {}
+                      Totals totals, Emp201 sars, List<String> blockers) {}
+
+    /** What the employer pays SARS for the month on the EMP201 return. */
+    public record Emp201(BigDecimal paye, BigDecimal uif, BigDecimal sdl, BigDecimal total, LocalDate dueBy) {}
+
+    static final BigDecimal SDL_RATE = new BigDecimal("0.01");
 
     public record Totals(BigDecimal gross, BigDecimal paye, BigDecimal uif, BigDecimal advances, BigDecimal fees,
                          BigDecimal netDue) {}
@@ -60,10 +67,14 @@ public class PayrollService {
         RunRow row = runRow(employerId, period);
         if (row == null) {
             List<Line> lines = compute(employerId, period);
-            return new Run(period.toString(), "OPEN", null, null, lines, totals(lines), blockers(employerId, period));
+            Totals t = totals(lines);
+            return new Run(period.toString(), "OPEN", null, null, lines, t,
+                    emp201(period, t, sdlFor(employerId, t.gross())), blockers(employerId, period));
         }
         List<Line> lines = savedLines(row.id());
-        return new Run(period.toString(), row.status(), row.lockedAt(), row.approvedAt(), lines, totals(lines), List.of());
+        Totals t = totals(lines);
+        return new Run(period.toString(), row.status(), row.lockedAt(), row.approvedAt(), lines, t,
+                emp201(period, t, row.sdl()), List.of());
     }
 
     @Transactional
@@ -77,10 +88,16 @@ public class PayrollService {
             throw ApiException.unprocessable("cannot_lock", String.join(" ", blockers));
         }
         List<Line> lines = compute(employerId, period);
+        BigDecimal sdl = sdlFor(employerId, totals(lines).gross());
         UUID runId = jdbc.queryForObject("""
-                insert into payroll_run(employer_id, pay_period, status, locked_at)
-                values (?, ?, 'LOCKED', ?) returning id""", UUID.class,
-                employerId, period.toString(), Times.db(clock.instant()));
+                insert into payroll_run(employer_id, pay_period, status, locked_at, sdl)
+                values (?, ?, 'LOCKED', ?, ?) returning id""", UUID.class,
+                employerId, period.toString(), Times.db(clock.instant()), sdl);
+        if (sdl.signum() > 0) {
+            ledger.post("SDL", runId, "Skills Development Levy for " + period, List.of(
+                    debit(Ledger.sdlExpense(employerId), Kind.EXPENSE, sdl),
+                    credit(Ledger.sdlPayable(employerId), Kind.LIABILITY, sdl)));
+        }
         for (Line l : lines) {
             jdbc.update("""
                     insert into payroll_line(run_id, worker_id, minutes, gross, paye_estimated, paye_final,
@@ -105,9 +122,7 @@ public class PayrollService {
     @Transactional
     public Run approve(UUID employerId, YearMonth period) {
         RunRow row = jdbc.query("select * from payroll_run where employer_id = ? and pay_period = ? for update",
-                (rs, i) -> new RunRow(rs.getObject("id", UUID.class), rs.getString("status"),
-                        Times.instant(rs, "locked_at"), Times.instant(rs, "approved_at")),
-                employerId, period.toString()).stream().findFirst().orElse(null);
+                RUN_ROW, employerId, period.toString()).stream().findFirst().orElse(null);
         if (row == null) {
             throw ApiException.unprocessable("not_locked", "Lock payroll for " + period + " before approving it");
         }
@@ -175,15 +190,21 @@ public class PayrollService {
                            coalesce(sum(paye), 0) as paye, coalesce(sum(uif), 0) as uif, coalesce(sum(net), 0) as net,
                            count(*) as shifts
                     from work_session where worker_id = ? and pay_period = ?""", w.id(), p);
+            var x = jdbc.queryForMap("""
+                    select coalesce(sum(gross), 0) as gross, coalesce(sum(paye), 0) as paye,
+                           coalesce(sum(uif), 0) as uif, coalesce(sum(net), 0) as net, count(*) as n
+                    from extra_earning where worker_id = ? and pay_period = ?""", w.id(), p);
             var a = jdbc.queryForMap("""
                     select coalesce(sum(amount), 0) as advances, coalesce(sum(fee), 0) as fees, count(*) as payouts
                     from payout where worker_id = ? and pay_period = ? and status = 'SETTLED'""", w.id(), p);
-            if (((Number) s.get("shifts")).longValue() == 0 && ((Number) a.get("payouts")).longValue() == 0) {
+            if (((Number) s.get("shifts")).longValue() == 0 && ((Number) x.get("n")).longValue() == 0
+                    && ((Number) a.get("payouts")).longValue() == 0) {
                 continue;
             }
-            BigDecimal gross = Money.round((BigDecimal) s.get("gross"));
-            BigDecimal payeEst = Money.round((BigDecimal) s.get("paye"));
-            BigDecimal net = Money.round((BigDecimal) s.get("net"));
+            BigDecimal gross = Money.round(((BigDecimal) s.get("gross")).add((BigDecimal) x.get("gross")));
+            BigDecimal payeEst = Money.round(((BigDecimal) s.get("paye")).add((BigDecimal) x.get("paye")));
+            BigDecimal net = Money.round(((BigDecimal) s.get("net")).add((BigDecimal) x.get("net")));
+            BigDecimal uifTotal = Money.round(((BigDecimal) s.get("uif")).add((BigDecimal) x.get("uif")));
             BigDecimal advances = Money.round((BigDecimal) a.get("advances"));
             BigDecimal fees = Money.round((BigDecimal) a.get("fees"));
             BigDecimal payeFinal = pay.monthlyPaye(gross, w.dateOfBirth());
@@ -191,7 +212,7 @@ public class PayrollService {
             BigDecimal due = net.subtract(adj).subtract(advances).subtract(fees);
             lines.add(new Line(w.id(), w.fullName(), w.bankName(), w.accountLast4(),
                     ((Number) s.get("minutes")).intValue(), gross, payeEst, payeFinal, adj,
-                    Money.round((BigDecimal) s.get("uif")), net, advances, fees, due));
+                    uifTotal, net, advances, fees, due));
         }
         return lines;
     }
@@ -222,13 +243,28 @@ public class PayrollService {
         return new Totals(gross, paye, uif, adv, fees, due);
     }
 
-    private record RunRow(UUID id, String status, Instant lockedAt, Instant approvedAt) {}
+    private record RunRow(UUID id, String status, Instant lockedAt, Instant approvedAt, BigDecimal sdl) {}
+
+    private static final org.springframework.jdbc.core.RowMapper<RunRow> RUN_ROW = (rs, i) -> new RunRow(
+            rs.getObject("id", UUID.class), rs.getString("status"), Times.instant(rs, "locked_at"),
+            Times.instant(rs, "approved_at"), Money.round(rs.getBigDecimal("sdl")));
 
     private RunRow runRow(UUID employerId, YearMonth period) {
-        return jdbc.query("select * from payroll_run where employer_id = ? and pay_period = ?",
-                (rs, i) -> new RunRow(rs.getObject("id", UUID.class), rs.getString("status"),
-                        Times.instant(rs, "locked_at"), Times.instant(rs, "approved_at")),
+        return jdbc.query("select * from payroll_run where employer_id = ? and pay_period = ?", RUN_ROW,
                 employerId, period.toString()).stream().findFirst().orElse(null);
+    }
+
+    private BigDecimal sdlFor(UUID employerId, BigDecimal gross) {
+        return directory.employer(employerId).sdlLiable() ? Money.round(gross.multiply(SDL_RATE)) : Money.ZERO;
+    }
+
+    /** PAYE, both halves of UIF and SDL, due by the 7th of the next month (earlier if that's a weekend). */
+    static Emp201 emp201(YearMonth period, Totals t, BigDecimal sdl) {
+        BigDecimal uif = t.uif().multiply(BigDecimal.valueOf(2));
+        LocalDate due = period.plusMonths(1).atDay(7);
+        if (due.getDayOfWeek() == DayOfWeek.SATURDAY) due = due.minusDays(1);
+        if (due.getDayOfWeek() == DayOfWeek.SUNDAY) due = due.minusDays(2);
+        return new Emp201(t.paye(), uif, sdl, t.paye().add(uif).add(sdl), due);
     }
 
     private static String csvField(String value) {

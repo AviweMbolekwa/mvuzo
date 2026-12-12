@@ -48,11 +48,21 @@ public class PayCalculator {
     public SessionPay forSession(BigDecimal hourlyRate, int minutes, BigDecimal effectivePayeRate,
                                  BigDecimal uifAlreadyThisMonth) {
         BigDecimal gross = hourlyRate.multiply(BigDecimal.valueOf(minutes)).divide(SIXTY, 2, RoundingMode.HALF_UP);
+        return forGross(gross, effectivePayeRate, uifAlreadyThisMonth);
+    }
+
+    /** Pay on an amount that isn't clocked time, such as a bonus or milestone payment. */
+    public SessionPay forGross(BigDecimal grossAmount, BigDecimal effectivePayeRate, BigDecimal uifAlreadyThisMonth) {
+        BigDecimal gross = Money.round(grossAmount);
         BigDecimal paye = Money.round(gross.multiply(effectivePayeRate));
         BigDecimal uifRoom = uifMonthlyCap.subtract(uifAlreadyThisMonth).max(BigDecimal.ZERO);
         BigDecimal uif = Money.round(gross.multiply(uifRate)).min(uifRoom);
         BigDecimal net = gross.subtract(paye).subtract(uif);
         return new SessionPay(gross, paye, Money.round(uif), Money.round(net));
+    }
+
+    public BigDecimal uifRate() {
+        return uifRate;
     }
 
     /** Final PAYE for a month, by annualising that month's actual gross. */

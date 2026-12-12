@@ -39,6 +39,9 @@ public class Ledger {
     public static String uifPayable(UUID employerId) { return "uif_payable:" + employerId; }
     public static String employerBank(UUID employerId) { return "employer_bank:" + employerId; }
     public static String wagesPayable(UUID workerId) { return "wages_payable:" + workerId; }
+    public static String sdlExpense(UUID employerId) { return "sdl_expense:" + employerId; }
+    public static String sdlPayable(UUID employerId) { return "sdl_payable:" + employerId; }
+    public static String escrowCash(UUID employerId, UUID projectId) { return "escrow_cash:" + employerId + ":" + projectId; }
     public static String payoutClearing(UUID employerId) { return "payout_clearing:" + employerId; }
     public static String feeIncome(UUID employerId) { return "fee_income:" + employerId; }
 
@@ -91,7 +94,7 @@ public class Ledger {
                 select a.code, a.kind, coalesce(sum(p.amount), 0) as balance
                 from ledger_account a
                 left join posting p on p.account_code = a.code
-                where a.code like '%:' || ?::text
+                where a.code like '%:' || ?::text || '%'
                    or a.code in (select 'wages_payable:' || w.id from worker w where w.employer_id = ?)
                 group by a.code, a.kind
                 order by a.kind, a.code

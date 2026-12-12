@@ -16,7 +16,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class Directory {
 
-    public record Employer(UUID id, String name, BigDecimal advanceLimitPct, BigDecimal payoutFee, BigDecimal minPayout) {}
+    public record Employer(UUID id, String name, BigDecimal advanceLimitPct, BigDecimal payoutFee, BigDecimal minPayout,
+                           boolean sdlLiable) {}
 
     public record Site(UUID id, UUID employerId, String name, double lat, double lng, int radiusM) {}
 
@@ -28,7 +29,8 @@ public class Directory {
 
     private static final RowMapper<Employer> EMPLOYER = (rs, i) -> new Employer(
             rs.getObject("id", UUID.class), rs.getString("name"), rs.getBigDecimal("advance_limit_pct"),
-            Money.round(rs.getBigDecimal("payout_fee")), Money.round(rs.getBigDecimal("min_payout")));
+            Money.round(rs.getBigDecimal("payout_fee")), Money.round(rs.getBigDecimal("min_payout")),
+            rs.getBoolean("sdl_liable"));
 
     private static final RowMapper<Site> SITE = (rs, i) -> new Site(
             rs.getObject("id", UUID.class), rs.getObject("employer_id", UUID.class), rs.getString("name"),
@@ -77,6 +79,42 @@ public class Directory {
                 employerId, fullName, Tokens.hash(token), hourlyRate, expectedMonthlyHours, dateOfBirth,
                 bankName, accountLast4);
         return new Created<>(worker(id), token);
+    }
+
+    @Transactional
+    public Employer updateSettings(UUID employerId, BigDecimal advanceLimitPct, BigDecimal payoutFee,
+                                   BigDecimal minPayout, boolean sdlLiable) {
+        jdbc.update("""
+                update employer set advance_limit_pct = ?, payout_fee = ?, min_payout = ?, sdl_liable = ?
+                where id = ?""", advanceLimitPct, payoutFee, minPayout, sdlLiable, employerId);
+        return employer(employerId);
+    }
+
+    /** For a lost or changed phone: the old token stops working at once. */
+    @Transactional
+    public String resetWorkerToken(UUID employerId, UUID workerId) {
+        Worker w = workerOf(employerId, workerId);
+        String token = Tokens.newToken("wrk");
+        jdbc.update("update worker set token_hash = ? where id = ?", Tokens.hash(token), w.id());
+        return token;
+    }
+
+    @Transactional
+    public Worker setActive(UUID employerId, UUID workerId, boolean active) {
+        Worker w = workerOf(employerId, workerId);
+        Boolean clockedIn = jdbc.queryForObject(
+                "select exists(select 1 from work_session where worker_id = ? and ended_at is null)", Boolean.class, w.id());
+        if (!active && Boolean.TRUE.equals(clockedIn)) {
+            throw ApiException.unprocessable("clocked_in", w.fullName() + " is clocked in. Wait until they clock out.");
+        }
+        jdbc.update("update worker set active = ? where id = ?", active, w.id());
+        return worker(w.id());
+    }
+
+    public Worker workerOf(UUID employerId, UUID workerId) {
+        Worker w = worker(workerId);
+        if (!w.employerId().equals(employerId)) throw ApiException.notFound("Worker");
+        return w;
     }
 
     public Employer employer(UUID id) {

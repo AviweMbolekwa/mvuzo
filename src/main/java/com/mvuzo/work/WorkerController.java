@@ -2,7 +2,13 @@ package com.mvuzo.work;
 
 import com.mvuzo.auth.AuthFilter;
 import com.mvuzo.employer.Directory;
+import com.mvuzo.common.Money;
+import com.mvuzo.pay.Earnings;
+import com.mvuzo.pay.PayCalculator;
+import com.mvuzo.payout.Essentials;
 import com.mvuzo.payout.PayoutService;
+import java.util.Collection;
+import org.springframework.web.bind.annotation.PathVariable;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import java.math.BigDecimal;
@@ -27,14 +33,23 @@ public class WorkerController {
 
     public record PayoutRequest(@NotNull BigDecimal amount) {}
 
+    public record EssentialRequest(@NotNull String type, String network, String recipient, @NotNull BigDecimal amount) {}
+
     private final ClockService clock;
     private final PayoutService payouts;
     private final Directory directory;
+    private final OpenShiftService openShifts;
+    private final Earnings earnings;
+    private final PayCalculator pay;
 
-    public WorkerController(ClockService clock, PayoutService payouts, Directory directory) {
+    public WorkerController(ClockService clock, PayoutService payouts, Directory directory, OpenShiftService openShifts,
+                            Earnings earnings, PayCalculator pay) {
         this.clock = clock;
         this.payouts = payouts;
         this.directory = directory;
+        this.openShifts = openShifts;
+        this.earnings = earnings;
+        this.pay = pay;
     }
 
     @GetMapping("/me")
@@ -43,9 +58,16 @@ public class WorkerController {
         ClockService.OpenSession open = clock.openSession(workerId);
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("name", w.fullName());
+        body.put("employer", directory.employer(w.employerId()).name());
         body.put("hourlyRate", w.hourlyRate());
+        // Lets the app estimate pay ticking up during a shift; the server's figure at clock-out is final
+        body.put("netRatePerHour", Money.round(w.hourlyRate().multiply(
+                BigDecimal.ONE.subtract(earnings.effectiveRate(w)).subtract(pay.uifRate()))));
+        body.put("bank", w.bankName() + " ****" + w.accountLast4());
         body.put("sites", directory.sites(w.employerId()));
         body.put("clockedInSince", open == null ? null : open.startedAt());
+        body.put("clockedInSiteId", open == null ? null : open.siteId());
+        body.put("onOpenShift", open != null && open.openShiftId() != null);
         body.put("balance", payouts.balance(workerId));
         return body;
     }
@@ -74,6 +96,30 @@ public class WorkerController {
         PayoutService.RequestResult result = payouts.request(workerId, req.amount(), key);
         PayoutService.Payout payout = payouts.dispatch(result.payout().id());
         return ResponseEntity.status(result.replayed() ? HttpStatus.OK : HttpStatus.CREATED).body(payout);
+    }
+
+    @GetMapping("/open-shifts")
+    List<OpenShiftService.OpenShift> openShifts(@RequestAttribute(AuthFilter.WORKER_ID) UUID workerId) {
+        return openShifts.forWorker(workerId);
+    }
+
+    @PostMapping("/open-shifts/{id}/claim")
+    OpenShiftService.OpenShift claim(@RequestAttribute(AuthFilter.WORKER_ID) UUID workerId, @PathVariable UUID id) {
+        return openShifts.claim(workerId, id);
+    }
+
+    @GetMapping("/essentials")
+    Collection<Essentials.Product> catalogue() {
+        return Essentials.CATALOGUE.values().stream()
+                .sorted(java.util.Comparator.comparing(Essentials.Product::label)).toList();
+    }
+
+    @PostMapping("/essentials")
+    ResponseEntity<PayoutService.Payout> buy(@RequestAttribute(AuthFilter.WORKER_ID) UUID workerId,
+                                             @RequestHeader("Idempotency-Key") String key,
+                                             @Valid @RequestBody EssentialRequest req) {
+        var result = payouts.buyEssential(workerId, req.type(), req.network(), req.recipient(), req.amount(), key);
+        return ResponseEntity.status(result.replayed() ? HttpStatus.OK : HttpStatus.CREATED).body(result.payout());
     }
 
     @GetMapping("/payouts")
