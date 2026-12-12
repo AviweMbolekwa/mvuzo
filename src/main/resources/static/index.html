@@ -65,6 +65,9 @@
   .feed li { padding: 9px 16px; border-bottom: 1px solid var(--rule); display: grid; grid-template-columns: 52px 1fr; gap: 8px; }
   .feed li:last-child { border-bottom: 0; }
   .feed time { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; padding-top: 1px; }
+  .feed time .when { display: block; font-size: 11px; }
+  .more { padding: 8px 16px; border-top: 1px solid var(--rule); }
+  td.small { white-space: nowrap; }
   .feed .why { color: var(--warn); font-size: 12px; }
   .feed li.rejected { background: var(--warn-soft); }
   .status { font-size: 12px; }
@@ -249,6 +252,7 @@
       return h('tr', {}, cell(w.name), cell(String(w.hours), 1), cell(R(b.earnedGross), 1), cell(R(b.earnedNet), 1),
         cell(R(+b.alreadyTaken + +b.paidInstantly), 1), cell(R(b.available), 1));
     });
+    const oneSite = dash.sites.length === 1 ? dash.sites[0].name : null;
     const kindLabel = { ADVANCE: 'early pay', BOUNTY: 'open shift, in full', ESSENTIAL: 'essentials', MILESTONE: 'milestone' };
     return [
       h('div', { class: 'figures' },
@@ -257,26 +261,44 @@
         fig('Paid before payday', R(taken), 'early pay, open shifts, milestones'),
         fig('Owed at payday', R(owed), 'net pay not yet paid')),
       h('div', { class: 'grid' },
-        h('div', {}, section('Workers', monthName(dash.period) + ' · advance limit ' + Math.round(dash.employer.advanceLimitPct * 100) + '% of net',
-          table(['Name', 'Hours ', 'Gross ', 'Net earned ', 'Paid early ', 'Can take now '], rows, 'No workers yet'))),
         h('div', {},
-          section('On site', null, h('ul', { class: 'feed' }, ...(dash.onSite.length ? dash.onSite.map(s =>
-            h('li', {}, h('time', {}, time(s.since)), h('div', {}, h('span', { class: 'dot' }), s.worker, h('span', { class: 'muted' }, ' · ' + s.site))))
+          section('Workers', monthName(dash.period) + ' \u00b7 advance limit ' + Math.round(dash.employer.advanceLimitPct * 100) + '% of net',
+            table(['Name', 'Hours ', 'Gross ', 'Net earned ', 'Paid early ', 'Can take now '], rows, 'No workers yet')),
+          section('Payouts', 'money sent before payday',
+            dash.payouts.length ? h('table', {}, h('thead', {}, h('tr', {}, ...['When', 'Worker', 'For', 'Amount ', 'Status'].map(t =>
+              h('th', t.endsWith(' ') ? { class: 'num' } : {}, t.trim())))),
+              h('tbody', {}, ...firstFew('payouts', dash.payouts).map(x => {
+                const p = x.payout;
+                const label = p.status === 'SETTLED' ? 'Paid' : p.status === 'FAILED' ? 'Failed, reversed' : 'Sending\u2026';
+                return h('tr', {}, h('td', { class: 'muted small' }, stamp(p.createdAt, true)), cell(x.worker),
+                  h('td', { class: 'muted' }, p.kind === 'ESSENTIAL' ? p.product : kindLabel[p.kind]), cell(R(p.amount), 1),
+                  h('td', { class: 'status ' + p.status, title: p.failureReason || '' }, label));
+              }))) : h('div', { class: 'empty' }, 'No payouts yet'),
+            moreButton('payouts', dash.payouts, 'bar'))),
+        h('div', {},
+          section('On site', oneSite ? 'at ' + oneSite : null, h('ul', { class: 'feed' }, ...(dash.onSite.length ? dash.onSite.map(s =>
+            h('li', {}, h('time', {}, time(s.since)), h('div', {}, h('span', { class: 'dot' }), s.worker, oneSite ? null : h('span', { class: 'muted' }, ' \u00b7 ' + s.site))))
             : [h('li', { class: 'empty' }, 'Nobody is clocked in')]))),
-          section('Clock-ins', 'rejected attempts are kept', h('ul', { class: 'feed' }, ...dash.activity.map(a => {
-            const body = h('div', {}, a.worker, h('div', { class: 'muted' }, (a.kind === 'IN' ? 'Clock-in' : 'Clock-out') + ' · ' + a.distanceM + 'm from ' + a.site));
+          section('Clock-ins', 'rejected attempts are kept', h('ul', { class: 'feed' }, ...firstFew('clockins', dash.activity).map(a => {
+            const body = h('div', {}, a.worker, h('span', { class: 'muted' }, ' \u00b7 ' + (a.kind === 'IN' ? 'in' : 'out') + ' \u00b7 ' + a.distanceM + ' m' + (oneSite ? '' : ' from ' + a.site)));
             if (!a.accepted) body.append(h('div', { class: 'why' }, 'Rejected: ' + a.reason));
-            return h('li', a.accepted ? {} : { class: 'rejected' }, h('time', { title: day(a.at) }, time(a.at)), body);
-          }))),
-          section('Payouts', null, h('ul', { class: 'feed' }, ...(dash.payouts.length ? dash.payouts.map(x => {
-            const p = x.payout;
-            const label = p.status === 'SETTLED' ? 'Paid' : p.status === 'FAILED' ? 'Failed: ' + (p.failureReason || '') + ' (reversed)' : 'Sending…';
-            return h('li', {}, h('time', { title: day(p.createdAt) }, time(p.createdAt)),
-              h('div', {}, x.worker + ' · ' + R(p.amount) + ' ', h('span', { class: 'muted small' }, p.kind === 'ESSENTIAL' ? p.product : kindLabel[p.kind]),
-                h('div', { class: 'status ' + p.status }, label)));
-          }) : [h('li', { class: 'empty' }, 'No payouts yet')])))))
+            return h('li', a.accepted ? {} : { class: 'rejected' }, h('time', { title: day(a.at) }, stamp(a.at)), body);
+          })), moreButton('clockins', dash.activity))))
     ];
   }
+  // Long lists show the latest few; the rest are one click away
+  const FEW = 6, expanded = {};
+  const firstFew = (key, items) => expanded[key] ? items : items.slice(0, FEW);
+  const moreButton = (key, items, cls) => items.length > FEW ? h('div', { class: cls || 'more' },
+    h('button', { class: 'link small', type: 'button', onclick: () => { expanded[key] = !expanded[key]; render(true); } },
+      expanded[key] ? 'Show fewer' : 'Show all ' + items.length)) : null;
+  // Today's entries show the time; older ones say which day
+  const today = () => new Date().toLocaleDateString('en-ZA', tz);
+  const stamp = (iso, inline) => {
+    if (new Date(iso).toLocaleDateString('en-ZA', tz) === today()) return time(iso);
+    const d = new Date(iso).toLocaleDateString('en-ZA', { weekday: 'short', day: 'numeric', ...tz });
+    return inline ? d + ', ' + time(iso) : h('span', {}, time(iso), h('span', { class: 'when' }, d));
+  };
   const fig = (label, value, sub) => h('div', { class: 'figure' }, h('div', { class: 'label' }, label), h('div', { class: 'value' }, String(value)), h('div', { class: 'sub' }, sub));
 
   // ---------- team ----------
