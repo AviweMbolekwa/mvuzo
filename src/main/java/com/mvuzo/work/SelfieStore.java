@@ -22,9 +22,11 @@ public class SelfieStore {
     public record Selfie(byte[] bytes, String sha256, String extension) {}
 
     private final Path dir;
+    private final boolean keep;
 
     public SelfieStore(MvuzoProperties props) {
         this.dir = Path.of(props.storageDir()).toAbsolutePath();
+        this.keep = props.keepSelfies();
     }
 
     public Selfie parse(String base64) {
@@ -49,7 +51,9 @@ public class SelfieStore {
         return new Selfie(bytes, Tokens.sha256Hex(bytes), ext);
     }
 
+    /** Stores the photo for the manager. The public demo keeps only its hash (for the reuse check), never the photo. */
     public void save(Selfie selfie) {
+        if (!keep) return;
         try {
             Files.createDirectories(dir);
             Path file = dir.resolve(selfie.sha256() + "." + selfie.extension());

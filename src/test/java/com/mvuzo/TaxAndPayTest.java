@@ -12,8 +12,8 @@ import org.junit.jupiter.api.Test;
 
 class TaxAndPayTest {
 
-    private final PayCalculator calc = new PayCalculator(new MvuzoProperties(false, "data/test", "s", "http://x",
-            null, null, new MvuzoProperties.Uif(new BigDecimal("0.01"), new BigDecimal("17712.00"))));
+    private final PayCalculator calc = new PayCalculator(new MvuzoProperties(false, true, "data/test", "s", "http://x",
+            null, null, new MvuzoProperties.Uif(new BigDecimal("0.01"), new BigDecimal("17712.00")), null));
 
     private static BigDecimal r(String v) { return new BigDecimal(v); }
 

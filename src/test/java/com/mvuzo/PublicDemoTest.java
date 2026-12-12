@@ -1,0 +1,86 @@
+package com.mvuzo;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mvuzo.demo.NightlyReset;
+import com.mvuzo.ledger.Ledger;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.web.servlet.MockMvc;
+
+@SpringBootTest(properties = {
+        "mvuzo.embedded-db.enabled=true",
+        "mvuzo.embedded-db.persistent=false",
+        "mvuzo.seed-demo=false",
+        "mvuzo.keep-selfies=false",
+        "mvuzo.storage-dir=target/public-demo-selfies",
+        "mvuzo.fake-provider.auto-settle=false",
+        "mvuzo.webhook-secret=test-secret",
+        "mvuzo.public-demo.enabled=true",
+        "mvuzo.public-demo.per-visitor-per-hour=2"
+})
+@AutoConfigureMockMvc
+class PublicDemoTest {
+
+    @Autowired MockMvc mvc;
+    @Autowired ObjectMapper json;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired Ledger ledger;
+    @Autowired NightlyReset reset;
+
+    @Test
+    void eachVisitorGetsTheirOwnCompanyAndItIsWipedAtNight() throws Exception {
+        mvc.perform(get("/api/demo")).andExpect(jsonPath("$.enabled").value(true));
+
+        JsonNode first = start("10.0.0.1");
+        JsonNode second = start("10.0.0.1");
+        assertThat(first.get("employerKey").asText()).isNotEqualTo(second.get("employerKey").asText());
+        assertThat(first.get("workers")).hasSize(5);
+        assertThat(first.get("workers").get(0).get("link").asText()).startsWith("/app/#t=wrk_");
+
+        // The key opens that company's dashboard, and the worker link opens the worker app in demo mode
+        mvc.perform(get("/api/employer/dashboard").header("X-Api-Key", first.get("employerKey").asText()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.ledger.balanced").value(true));
+        String token = first.get("workers").get(0).get("link").asText().substring("/app/#t=".length());
+        mvc.perform(get("/api/worker/me").header("Authorization", "Bearer " + token))
+                .andExpect(jsonPath("$.demoMode").value(true));
+
+        // A third from the same visitor within the hour is refused; someone else can still start one
+        mvc.perform(post("/api/demo/start").with(r -> { r.setRemoteAddr("10.0.0.1"); return r; }))
+                .andExpect(status().isTooManyRequests());
+        start("10.0.0.2");
+
+        // Photos aren't kept in the public demo
+        Path dir = Path.of("target/public-demo-selfies");
+        assertThat(!Files.exists(dir) || Files.list(dir).findAny().isEmpty()).isTrue();
+
+        reset.wipe();
+        assertThat(jdbc.queryForObject("select count(*) from employer", Long.class)).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from posting", Long.class)).isZero();
+        assertThat(ledger.grandTotal()).isEqualByComparingTo("0");
+        mvc.perform(get("/api/employer/dashboard").header("X-Api-Key", first.get("employerKey").asText()))
+                .andExpect(status().isUnauthorized());
+
+        // The ledger is still append-only during the day
+        start("10.0.0.3");
+        assertThatThrownBy(() -> jdbc.update("delete from posting")).rootCause().hasMessageContaining("append-only");
+    }
+
+    private JsonNode start(String address) throws Exception {
+        String body = mvc.perform(post("/api/demo/start").with(r -> { r.setRemoteAddr(address); return r; }))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        return json.readTree(body);
+    }
+}

@@ -85,7 +85,7 @@ public class WorkerController {
         body.put("clockedInSiteId", open == null ? null : open.siteId());
         body.put("onOpenShift", open != null && open.openShiftId() != null);
         body.put("balance", payouts.balance(workerId));
-        body.put("demoMode", props.seedDemo());
+        body.put("demoMode", props.seedDemo() || props.publicDemo().enabled());
         return body;
     }
 

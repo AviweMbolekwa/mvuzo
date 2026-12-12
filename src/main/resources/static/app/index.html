@@ -84,6 +84,7 @@
     <input id="tokenInput" placeholder="wrk_…" autocomplete="off" spellcheck="false" aria-label="Your code">
     <div class="note" id="signinError" hidden></div>
     <button id="signinBtn">Continue</button>
+    <p id="demoBack" class="small" hidden style="margin:14px 0 0"><a href="/" style="color:var(--accent)">Start a new demo</a>. Demo companies are wiped at 03:00 each night.</p>
   </div>
 </div>
 
@@ -143,6 +144,7 @@
   }
 
   function showSignin(msg) {
+    fetch('/api/demo').then(r => r.json()).then(d => { $('demoBack').hidden = !d.enabled; }).catch(() => {});
     $('app').hidden = true; $('signin').hidden = false;
     $('signinError').hidden = !msg; $('signinError').textContent = msg || '';
   }

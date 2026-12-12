@@ -36,8 +36,14 @@ In the demo, the app also offers "pretend I'm at the site" and a placeholder pho
 Needs Java 21 and Maven. No Docker or database install.
 
 ```bash
-mvn test   # 27 tests, against a real PostgreSQL
+mvn test   # 30 tests, against a real PostgreSQL
 ```
+
+## The public demo
+
+The live copy runs the `public-demo` profile. "Try the demo" gives each visitor their own made-up company, so nobody sees anyone else's. One company is kept built ahead of time so it opens straight away. Visitors are limited to a few demos an hour and the site to a set number a day. Selfies are checked but never stored. At 03:00 South African time every demo company is wiped (TRUNCATE; the ledger still refuses any UPDATE or DELETE during the day).
+
+To run your own: create a free Postgres database on [Neon](https://neon.com), then on [Render](https://render.com) choose New → Blueprint and pick this repository. `render.yaml` sets up a free Docker web service; paste Neon's connection string as `DATABASE_URL` when asked.
 
 ## How the money moves
 

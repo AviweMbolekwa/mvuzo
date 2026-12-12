@@ -16,6 +16,7 @@ server:
 
 mvuzo:
   seed-demo: false
+  keep-selfies: true
   storage-dir: data/selfies
   webhook-secret: ${MVUZO_WEBHOOK_SECRET:dev-only-webhook-secret-change-me}
   public-base-url: ${MVUZO_PUBLIC_BASE_URL:http://localhost:8080}
@@ -30,6 +31,11 @@ mvuzo:
   uif:
     rate: 0.01
     monthly-ceiling: 17712.00
+  public-demo:
+    enabled: false
+    per-visitor-per-hour: 5
+    per-day: 300
+    at-once: 2
 
 ---
 spring:
@@ -56,3 +62,21 @@ server:
     key-store-password: ${MVUZO_LAN_KEYSTORE_PASSWORD}
 mvuzo:
   extra-http-port: 8080
+
+---
+# The public website (Render + Neon). DATABASE_URL is the connection string Neon gives, pasted as is.
+spring:
+  config:
+    activate:
+      on-profile: public-demo
+mvuzo:
+  seed-demo: false
+  keep-selfies: false
+  # the simulated bank calls the app back on its own port, not through the internet
+  public-base-url: http://127.0.0.1:${PORT:8080}
+  embedded-db:
+    enabled: false
+  public-demo:
+    enabled: true
+server:
+  forward-headers-strategy: native
