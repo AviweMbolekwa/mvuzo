@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/app/icon.svg">
 <title>Mvuzo · Employer</title>
 <style>
   :root {
@@ -10,21 +11,28 @@
     --accent: #1f5d4c; --accent-soft: #e5efe9; --warn: #9a3b1d; --warn-soft: #f7e9e2; --amber: #8a6410;
     --mono: ui-monospace, "SF Mono", Menlo, monospace;
   }
+  [hidden] { display: none !important; }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--paper); color: var(--ink);
     font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; -webkit-font-smoothing: antialiased; }
   .num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
-  header { display: flex; align-items: center; gap: 16px; padding: 14px 28px; border-bottom: 1px solid var(--rule); background: var(--card); }
+  header { display: flex; align-items: center; gap: 16px; padding: 0 28px; border-bottom: 1px solid var(--rule); background: var(--card); height: 56px; }
   .mark { font-weight: 650; letter-spacing: -0.01em; }
   .mark span { color: var(--accent); }
   .emp { color: var(--muted); }
+  header nav { display: flex; gap: 2px; margin-left: 12px; height: 100%; }
+  header nav a { display: flex; align-items: center; padding: 0 12px; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; }
+  header nav a.on { color: var(--ink); border-bottom-color: var(--accent); }
   .spacer { flex: 1; }
-  .pill { font-size: 12px; padding: 3px 9px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); }
+  .pill { font-size: 12px; padding: 3px 9px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); white-space: nowrap; }
   .pill.bad { background: var(--warn-soft); color: var(--warn); }
-  button, .btn { font: inherit; font-size: 13px; border: 1px solid var(--rule); background: var(--card); color: var(--ink);
-    padding: 6px 12px; border-radius: 6px; cursor: pointer; }
+  .pill.grey { background: #efeee9; color: var(--muted); }
+  .pill.amber { background: #f6eedb; color: var(--amber); }
+  button { font: inherit; font-size: 13px; border: 1px solid var(--rule); background: var(--card); color: var(--ink);
+    padding: 6px 12px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
   button:hover { border-color: #c9c6bc; }
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.link { border: 0; background: none; color: var(--accent); padding: 0; }
   button:disabled { opacity: .45; cursor: default; }
   main { max-width: 1240px; margin: 0 auto; padding: 24px 28px 60px; }
   .figures { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; background: var(--rule);
@@ -38,10 +46,11 @@
   section > h2 { font-size: 13px; font-weight: 600; margin: 0; padding: 12px 16px; border-bottom: 1px solid var(--rule);
     display: flex; align-items: center; gap: 10px; }
   section > h2 .hint { font-weight: 400; color: var(--muted); }
+  section > h2 .spacer { flex: 1; }
   table { width: 100%; border-collapse: collapse; }
   th { font-size: 12px; font-weight: 500; color: var(--muted); text-align: left; padding: 8px 16px; border-bottom: 1px solid var(--rule); }
   th.num { text-align: right; }
-  td { padding: 9px 16px; border-bottom: 1px solid var(--rule); }
+  td { padding: 9px 16px; border-bottom: 1px solid var(--rule); vertical-align: top; }
   td:first-child { white-space: nowrap; }
   tr:last-child td { border-bottom: 0; }
   tfoot td { font-weight: 600; border-top: 1px solid var(--rule); }
@@ -53,20 +62,32 @@
   .feed .why { color: var(--warn); font-size: 12px; }
   .feed li.rejected { background: var(--warn-soft); }
   .status { font-size: 12px; }
-  .status.SETTLED { color: var(--accent); } .status.FAILED { color: var(--warn); } .status.PENDING { color: var(--amber); }
+  .SETTLED, .COMPLETED, .RELEASED { color: var(--accent); } .FAILED { color: var(--warn); } .PENDING, .CLAIMED { color: var(--amber); }
   .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); margin-right: 8px; }
   .muted { color: var(--muted); }
-  .payroll-bar { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--rule); flex-wrap: wrap; }
+  .small { font-size: 12px; }
+  .bar { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--rule); flex-wrap: wrap; }
   .blockers { color: var(--warn); font-size: 13px; padding: 10px 16px; border-bottom: 1px solid var(--rule); background: var(--warn-soft); }
+  form.inline { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; padding: 14px 16px; }
+  form.inline label, .field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+  input, select { font: 13px/1.3 inherit; font-family: inherit; padding: 7px 9px; border: 1px solid var(--rule); border-radius: 6px; background: #fff; color: var(--ink); }
+  input[type=checkbox] { padding: 0; }
+  .invite { margin: 0 16px 14px; padding: 12px; border: 1px dashed var(--accent); border-radius: 8px; background: var(--accent-soft); }
+  .invite code { font: 12px var(--mono); word-break: break-all; display: block; margin: 6px 0 8px; color: var(--ink); }
+  .ms { display: grid; grid-template-columns: 1fr auto auto; gap: 12px; align-items: center; padding: 10px 16px; border-top: 1px solid var(--rule); }
+  .checks { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+  .checks label { flex-direction: row; align-items: center; gap: 6px; color: var(--ink); font-size: 13px; }
+  .sars { display: flex; gap: 24px; padding: 12px 16px; border-top: 1px solid var(--rule); flex-wrap: wrap; font-size: 13px; }
+  .sars b { font-variant-numeric: tabular-nums; }
   .gate { max-width: 420px; margin: 12vh auto; background: var(--card); border: 1px solid var(--rule); border-radius: 12px; padding: 28px; }
   .gate h1 { font-size: 18px; margin: 0 0 6px; }
   .gate p { color: var(--muted); margin: 0 0 18px; }
-  .gate input { width: 100%; font: 13px var(--mono); padding: 9px 10px; border: 1px solid var(--rule); border-radius: 6px; margin-bottom: 12px; }
+  .gate input { width: 100%; font: 13px var(--mono); padding: 9px 10px; margin-bottom: 12px; }
   .error { color: var(--warn); font-size: 13px; min-height: 18px; }
   .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--ink); color: #fff;
-    padding: 9px 14px; border-radius: 8px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+    padding: 9px 14px; border-radius: 8px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 90vw; }
   .toast.show { opacity: 1; }
-  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } .figures { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 960px) { .grid { grid-template-columns: 1fr; } .figures { grid-template-columns: repeat(2, 1fr); } header { padding: 0 14px; } header nav a { padding: 0 8px; } .emp { display: none; } }
 </style>
 </head>
 <body>
@@ -84,63 +105,20 @@
 <div id="app" hidden>
   <header>
     <div class="mark">mvuzo<span>.</span></div>
-    <div class="emp" id="empName"></div>
+    <nav id="tabs">
+      <a href="#overview" data-tab="overview">Overview</a>
+      <a href="#team" data-tab="team">Team</a>
+      <a href="#shifts" data-tab="shifts">Open shifts</a>
+      <a href="#projects" data-tab="projects">Projects</a>
+      <a href="#payroll" data-tab="payroll">Payroll</a>
+      <a href="#settings" data-tab="settings">Settings</a>
+    </nav>
     <div class="spacer"></div>
+    <div class="emp" id="empName"></div>
     <span class="pill" id="ledgerPill">Ledger</span>
     <button id="signOut" type="button">Sign out</button>
   </header>
-  <main>
-    <div class="figures">
-      <div class="figure"><div class="label">On site now</div><div class="value" id="fOnSite">–</div><div class="sub" id="fOnSiteSub"></div></div>
-      <div class="figure"><div class="label">Earned this month</div><div class="value" id="fGross">–</div><div class="sub">gross, verified shifts</div></div>
-      <div class="figure"><div class="label">Taken early</div><div class="value" id="fTaken">–</div><div class="sub">payouts and fees this month</div></div>
-      <div class="figure"><div class="label">Owed at payday</div><div class="value" id="fOwed">–</div><div class="sub">net pay not yet taken</div></div>
-    </div>
-
-    <div class="grid">
-      <div>
-        <section>
-          <h2>Workers <span class="hint" id="periodHint"></span></h2>
-          <table>
-            <thead><tr><th>Name</th><th class="num">Hours</th><th class="num">Gross</th><th class="num">Net earned</th><th class="num">Taken early</th><th class="num">Can take now</th></tr></thead>
-            <tbody id="workers"></tbody>
-          </table>
-        </section>
-
-        <section>
-          <h2>Payroll <span class="hint" id="payrollHint"></span></h2>
-          <div id="payrollBlockers" class="blockers" hidden></div>
-          <table>
-            <thead><tr><th>Name</th><th class="num">Hours</th><th class="num">Gross</th><th class="num">PAYE</th><th class="num">UIF</th><th class="num">Taken early</th><th class="num">Pay on payday</th></tr></thead>
-            <tbody id="payrollLines"></tbody>
-            <tfoot id="payrollTotals"></tfoot>
-          </table>
-          <div class="payroll-bar">
-            <span class="muted" id="payrollStatus"></span>
-            <span class="spacer"></span>
-            <button id="lockBtn" type="button">Lock month</button>
-            <button id="approveBtn" class="primary" type="button">Approve payroll</button>
-            <button id="bankBtn" type="button">Download bank file</button>
-          </div>
-        </section>
-      </div>
-
-      <div>
-        <section>
-          <h2>On site</h2>
-          <ul class="feed" id="onSite"></ul>
-        </section>
-        <section>
-          <h2>Clock-ins <span class="hint">rejected attempts are kept</span></h2>
-          <ul class="feed" id="activity"></ul>
-        </section>
-        <section>
-          <h2>Early payouts</h2>
-          <ul class="feed" id="payouts"></ul>
-        </section>
-      </div>
-    </div>
-  </main>
+  <main id="main"></main>
 </div>
 <div class="toast" id="toast"></div>
 
@@ -148,123 +126,261 @@
 (() => {
   const $ = id => document.getElementById(id);
   const KEY = 'mvuzo.employerKey';
-  const rand = new Intl.NumberFormat('en-ZA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  const R = v => 'R' + rand.format(Number(v || 0));
-  const time = iso => new Date(iso).toLocaleTimeString('en-ZA', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Johannesburg' });
-  const day = iso => new Date(iso).toLocaleDateString('en-ZA', { day: 'numeric', month: 'short', timeZone: 'Africa/Johannesburg' });
+  const nf = new Intl.NumberFormat('en-ZA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const R = v => 'R' + nf.format(Number(v || 0));
+  const tz = { timeZone: 'Africa/Johannesburg' };
+  const time = iso => new Date(iso).toLocaleTimeString('en-ZA', { hour: '2-digit', minute: '2-digit', ...tz });
+  const day = iso => new Date(iso).toLocaleDateString('en-ZA', { weekday: 'short', day: 'numeric', month: 'short', ...tz });
+  const longDay = d => new Date(d + 'T12:00:00Z').toLocaleDateString('en-ZA', { weekday: 'long', day: 'numeric', month: 'long' });
   const monthName = p => new Date(p + '-01T12:00:00Z').toLocaleDateString('en-ZA', { month: 'long', year: 'numeric' });
   let key = sessionStorage.getItem(KEY);
-  let payrollPeriod = null;
-  let timer = null;
+  let tab = location.hash.slice(1) || 'overview';
+  let dash = null, payrollPeriod = null, timer = null, lastInvite = null;
 
-  function el(tag, attrs = {}, ...children) {
+  function h(tag, attrs = {}, ...kids) {
     const n = document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs)) { if (k === 'class') n.className = v; else n.setAttribute(k, v); }
-    for (const c of children) n.append(c instanceof Node ? c : document.createTextNode(c ?? ''));
+    for (const [k, v] of Object.entries(attrs)) {
+      if (k === 'class') n.className = v; else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+      else if (v !== false && v != null) n.setAttribute(k, v === true ? '' : v);
+    }
+    for (const c of kids.flat()) if (c != null && c !== false) n.append(c instanceof Node ? c : document.createTextNode(c));
     return n;
   }
-  function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 2600); }
+  function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove('show'), 3200); }
+  const section = (title, hint, ...kids) => h('section', {}, h('h2', {}, title, hint ? h('span', { class: 'hint' }, hint) : null), ...kids);
+  const table = (heads, rows, empty) => h('table', {}, h('thead', {}, h('tr', {}, ...heads.map(x => h('th', { class: x.endsWith(' ') ? 'num' : '' }, x.trim())))),
+    h('tbody', {}, ...(rows.length ? rows : [h('tr', {}, h('td', { colspan: heads.length, class: 'empty' }, empty))])));
+  const cell = (v, num) => h('td', num ? { class: 'num' } : {}, v);
 
   async function api(path, opts = {}) {
-    const res = await fetch(path, { ...opts, headers: { 'X-Api-Key': key, ...(opts.headers || {}) } });
+    const res = await fetch(path, { ...opts, headers: { 'X-Api-Key': key, 'Content-Type': 'application/json', ...(opts.headers || {}) } });
     if (res.status === 401) { signOut(); throw new Error('Sign in again'); }
     if (!res.ok) { const b = await res.json().catch(() => ({})); throw new Error(b.message || res.statusText); }
-    return res;
+    return (res.headers.get('content-type') || '').includes('json') ? res.json() : res;
   }
+  async function act(fn, done) { try { const r = await fn(); if (done) toast(done); await render(); return r; } catch (e) { toast(e.message); } }
 
   function showGate(msg) { $('app').hidden = true; $('gate').hidden = false; $('gateError').textContent = msg || ''; }
   function signOut() { sessionStorage.removeItem(KEY); key = null; clearInterval(timer); showGate(); }
-
   $('gateForm').addEventListener('submit', async e => {
-    e.preventDefault();
-    key = $('keyInput').value.trim();
-    try { await load(); sessionStorage.setItem(KEY, key); $('keyInput').value = ''; start(); }
+    e.preventDefault(); key = $('keyInput').value.trim();
+    try { await render(); sessionStorage.setItem(KEY, key); $('keyInput').value = ''; start(); }
     catch { key = null; showGate('That key was not accepted.'); }
   });
   $('signOut').addEventListener('click', signOut);
+  window.addEventListener('hashchange', () => { tab = location.hash.slice(1) || 'overview'; lastInvite = null; render(); });
 
-  async function load() {
-    const d = await (await api('/api/employer/dashboard')).json();
+  async function render() {
+    dash = await api('/api/employer/dashboard');
     $('gate').hidden = true; $('app').hidden = false;
-    $('empName').textContent = d.employer.name;
+    $('empName').textContent = dash.employer.name;
     const pill = $('ledgerPill');
-    pill.textContent = d.ledger.balanced ? 'Ledger balanced' : 'Ledger out by ' + R(d.ledger.grandTotal);
-    pill.classList.toggle('bad', !d.ledger.balanced);
-    $('periodHint').textContent = monthName(d.period) + ' · advance limit ' + Math.round(d.employer.advanceLimitPct * 100) + '% of net';
+    pill.textContent = dash.ledger.balanced ? 'Ledger balanced' : 'Ledger out by ' + R(dash.ledger.grandTotal);
+    pill.classList.toggle('bad', !dash.ledger.balanced);
+    document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === tab));
+    payrollPeriod = payrollPeriod || dash.previousPeriod;
+    const views = { overview, team, shifts, projects, payroll, settings };
+    const focused = document.activeElement && document.activeElement.closest('form');
+    if (focused && tab !== 'overview') return; // don't redraw a form someone is filling in
+    $('main').replaceChildren(...await (views[tab] || overview)());
+  }
 
+  // ---------- overview ----------
+  function overview() {
     let gross = 0, taken = 0, owed = 0;
-    const rows = d.workers.map(w => {
-      const b = w.balance;
-      gross += +b.earnedGross; taken += +b.alreadyTaken; owed += +b.earnedNet - +b.alreadyTaken;
-      return el('tr', {}, el('td', {}, w.name), el('td', { class: 'num' }, String(w.hours)),
-        el('td', { class: 'num' }, R(b.earnedGross)), el('td', { class: 'num' }, R(b.earnedNet)),
-        el('td', { class: 'num' }, R(b.alreadyTaken)), el('td', { class: 'num' }, R(b.available)));
+    const rows = dash.workers.map(w => {
+      const b = w.balance; gross += +b.earnedGross; taken += +b.alreadyTaken + +b.paidInstantly; owed += +b.owedAtPayday;
+      return h('tr', {}, cell(w.name), cell(String(w.hours), 1), cell(R(b.earnedGross), 1), cell(R(b.earnedNet), 1),
+        cell(R(+b.alreadyTaken + +b.paidInstantly), 1), cell(R(b.available), 1));
     });
-    $('workers').replaceChildren(...(rows.length ? rows : [el('tr', {}, el('td', { colspan: 6, class: 'empty' }, 'No workers yet'))]));
-    $('fGross').textContent = R(gross); $('fTaken').textContent = R(taken); $('fOwed').textContent = R(owed);
-    $('fOnSite').textContent = d.onSite.length;
-    $('fOnSiteSub').textContent = d.sites.map(s => s.name).join(', ');
+    const kindLabel = { ADVANCE: 'early pay', BOUNTY: 'open shift, in full', ESSENTIAL: 'essentials', MILESTONE: 'milestone' };
+    return [
+      h('div', { class: 'figures' },
+        fig('On site now', dash.onSite.length, dash.sites.map(s => s.name).join(', ')),
+        fig('Earned this month', R(gross), 'gross, verified work'),
+        fig('Paid before payday', R(taken), 'early pay, open shifts, milestones'),
+        fig('Owed at payday', R(owed), 'net pay not yet paid')),
+      h('div', { class: 'grid' },
+        h('div', {}, section('Workers', monthName(dash.period) + ' · advance limit ' + Math.round(dash.employer.advanceLimitPct * 100) + '% of net',
+          table(['Name', 'Hours ', 'Gross ', 'Net earned ', 'Paid early ', 'Can take now '], rows, 'No workers yet'))),
+        h('div', {},
+          section('On site', null, h('ul', { class: 'feed' }, ...(dash.onSite.length ? dash.onSite.map(s =>
+            h('li', {}, h('time', {}, time(s.since)), h('div', {}, h('span', { class: 'dot' }), s.worker, h('span', { class: 'muted' }, ' · ' + s.site))))
+            : [h('li', { class: 'empty' }, 'Nobody is clocked in')]))),
+          section('Clock-ins', 'rejected attempts are kept', h('ul', { class: 'feed' }, ...dash.activity.map(a => {
+            const body = h('div', {}, a.worker, h('div', { class: 'muted' }, (a.kind === 'IN' ? 'Clock-in' : 'Clock-out') + ' · ' + a.distanceM + 'm from ' + a.site));
+            if (!a.accepted) body.append(h('div', { class: 'why' }, 'Rejected: ' + a.reason));
+            return h('li', a.accepted ? {} : { class: 'rejected' }, h('time', { title: day(a.at) }, time(a.at)), body);
+          }))),
+          section('Payouts', null, h('ul', { class: 'feed' }, ...(dash.payouts.length ? dash.payouts.map(x => {
+            const p = x.payout;
+            const label = p.status === 'SETTLED' ? 'Paid' : p.status === 'FAILED' ? 'Failed: ' + (p.failureReason || '') + ' (reversed)' : 'Sending…';
+            return h('li', {}, h('time', { title: day(p.createdAt) }, time(p.createdAt)),
+              h('div', {}, x.worker + ' · ' + R(p.amount) + ' ', h('span', { class: 'muted small' }, p.kind === 'ESSENTIAL' ? p.product : kindLabel[p.kind]),
+                h('div', { class: 'status ' + p.status }, label)));
+          }) : [h('li', { class: 'empty' }, 'No payouts yet')])))))
+    ];
+  }
+  const fig = (label, value, sub) => h('div', { class: 'figure' }, h('div', { class: 'label' }, label), h('div', { class: 'value' }, String(value)), h('div', { class: 'sub' }, sub));
 
-    $('onSite').replaceChildren(...(d.onSite.length ? d.onSite.map(s =>
-      el('li', {}, el('time', {}, time(s.since)), el('div', {}, el('span', { class: 'dot' }), s.worker, el('span', { class: 'muted' }, ' · ' + s.site))))
-      : [el('li', { class: 'empty' }, 'Nobody is clocked in')]));
-
-    $('activity').replaceChildren(...d.activity.map(a => {
-      const what = (a.kind === 'IN' ? 'Clock-in' : 'Clock-out') + ' · ' + a.distanceM + 'm from ' + a.site;
-      const body = el('div', {}, a.worker, el('div', { class: 'muted' }, what));
-      if (!a.accepted) body.append(el('div', { class: 'why' }, 'Rejected: ' + a.reason));
-      return el('li', a.accepted ? {} : { class: 'rejected' }, el('time', { title: day(a.at) }, time(a.at)), body);
-    }));
-
-    $('payouts').replaceChildren(...(d.payouts.length ? d.payouts.map(x => {
-      const p = x.payout;
-      const label = p.status === 'SETTLED' ? 'Paid' : p.status === 'FAILED' ? 'Failed: ' + (p.failureReason || '') + ' (reversed)' : 'Sending…';
-      return el('li', {}, el('time', { title: day(p.createdAt) }, time(p.createdAt)),
-        el('div', {}, x.worker + ' · ' + R(p.amount), el('div', { class: 'status ' + p.status }, label)));
-    }) : [el('li', { class: 'empty' }, 'No early payouts yet')]));
-
-    payrollPeriod = payrollPeriod || d.previousPeriod;
-    await loadPayroll();
+  // ---------- team ----------
+  async function team() {
+    const workers = await api('/api/employer/workers');
+    const invite = lastInvite ? h('div', { class: 'invite' }, h('b', {}, 'Send this link to ' + lastInvite.name + ' on WhatsApp or SMS.'),
+      h('code', {}, lastInvite.link), h('button', { onclick: () => navigator.clipboard.writeText(lastInvite.link).then(() => toast('Link copied')) }, 'Copy link'),
+      h('span', { class: 'muted small' }, ' It opens their Mvuzo app. It’s only shown once.')) : null;
+    const form = h('form', { class: 'inline', onsubmit: async e => {
+      e.preventDefault(); const f = new FormData(e.target);
+      const r = await act(() => api('/api/employer/workers', { method: 'POST', body: JSON.stringify({
+        fullName: f.get('name'), hourlyRate: +f.get('rate'), dateOfBirth: f.get('dob'), bankName: f.get('bank'), accountLast4: f.get('last4'), expectedMonthlyHours: +f.get('hours') || null }) }));
+      if (r) { lastInvite = { name: r.worker.fullName, link: location.origin + '/app/#t=' + r.token }; e.target.reset(); render(); }
+    } },
+      h('label', {}, 'Full name', h('input', { name: 'name', required: true })),
+      h('label', {}, 'Rate per hour (R)', h('input', { name: 'rate', type: 'number', step: '0.01', min: '1', required: true, style: 'width:110px' })),
+      h('label', {}, 'Hours a month', h('input', { name: 'hours', type: 'number', min: '1', placeholder: '160', style: 'width:100px' })),
+      h('label', {}, 'Date of birth', h('input', { name: 'dob', type: 'date', required: true })),
+      h('label', {}, 'Bank', h('select', { name: 'bank' }, ...['Capitec', 'FNB', 'Standard Bank', 'Absa', 'Nedbank', 'TymeBank', 'African Bank'].map(b => h('option', {}, b)))),
+      h('label', {}, 'Last 4 digits of account', h('input', { name: 'last4', pattern: '\\d{4}', maxlength: 4, required: true, style: 'width:90px' })),
+      h('button', { class: 'primary', type: 'submit' }, 'Add worker'));
+    const rows = workers.map(w => h('tr', {}, cell(w.fullName), cell(R(w.hourlyRate), 1), cell(w.bankName + ' ****' + w.accountLast4),
+      cell(w.active ? h('span', { class: 'pill' }, 'Active') : h('span', { class: 'pill grey' }, 'Inactive')),
+      h('td', { class: 'num' },
+        h('button', { onclick: async () => { const r = await act(() => api('/api/employer/workers/' + w.id + '/reset-token', { method: 'POST' }), 'Old link stopped working');
+          if (r) { lastInvite = { name: w.fullName, link: location.origin + '/app/#t=' + r.token }; render(); } } }, 'New app link'), ' ',
+        h('button', { onclick: () => act(() => api('/api/employer/workers/' + w.id + '/active', { method: 'POST', body: JSON.stringify({ active: !w.active }) }), w.active ? 'Worker deactivated' : 'Worker reactivated') }, w.active ? 'Deactivate' : 'Reactivate'))));
+    const siteForm = h('form', { class: 'inline', onsubmit: async e => {
+      e.preventDefault(); const f = new FormData(e.target);
+      await act(() => api('/api/employer/sites', { method: 'POST', body: JSON.stringify({ name: f.get('name'), lat: +f.get('lat'), lng: +f.get('lng'), radiusM: +f.get('radius') }) }), 'Site added');
+    } },
+      h('label', {}, 'Site name', h('input', { name: 'name', required: true })),
+      h('label', {}, 'Latitude', h('input', { name: 'lat', type: 'number', step: 'any', required: true, style: 'width:120px' })),
+      h('label', {}, 'Longitude', h('input', { name: 'lng', type: 'number', step: 'any', required: true, style: 'width:120px' })),
+      h('label', {}, 'Radius (m)', h('input', { name: 'radius', type: 'number', min: 20, max: 2000, value: 150, style: 'width:90px' })),
+      h('button', { type: 'button', onclick: e => navigator.geolocation.getCurrentPosition(p => { const f = e.target.form; f.lat.value = p.coords.latitude.toFixed(6); f.lng.value = p.coords.longitude.toFixed(6); }, () => toast('Location not available')) }, 'Use my location'),
+      h('button', { class: 'primary', type: 'submit' }, 'Add site'));
+    return [section('Add a worker', 'they get a link to the app on their phone', form, invite),
+      section('Team', workers.length + ' people', table(['Name', 'Rate ', 'Paid into', 'Status', ' '], rows, 'No workers yet')),
+      section('Sites', 'workers can only clock in inside a site’s circle',
+        table(['Name', 'Location', 'Radius '], dash.sites.map(s => h('tr', {}, cell(s.name), cell(s.lat.toFixed(5) + ', ' + s.lng.toFixed(5)), cell(s.radiusM + ' m', 1))), 'No sites yet'), siteForm)];
   }
 
-  async function loadPayroll() {
-    const run = await (await api('/api/employer/payroll/' + payrollPeriod)).json();
-    $('payrollHint').textContent = monthName(run.period);
-    const lines = run.lines.map(l => el('tr', {},
-      el('td', {}, l.workerName), el('td', { class: 'num' }, (l.minutes / 60).toFixed(1)),
-      el('td', { class: 'num' }, R(l.gross)), el('td', { class: 'num' }, R(l.payeFinal)), el('td', { class: 'num' }, R(l.uif)),
-      el('td', { class: 'num' }, R(+l.advances + +l.fees)), el('td', { class: 'num' }, R(l.netDue))));
-    $('payrollLines').replaceChildren(...(lines.length ? lines : [el('tr', {}, el('td', { colspan: 7, class: 'empty' }, 'No shifts in this month'))]));
-    const t = run.totals;
-    $('payrollTotals').replaceChildren(el('tr', {}, el('td', {}, 'Total'), el('td'), el('td', { class: 'num' }, R(t.gross)),
-      el('td', { class: 'num' }, R(t.paye)), el('td', { class: 'num' }, R(t.uif)), el('td', { class: 'num' }, R(+t.advances + +t.fees)),
-      el('td', { class: 'num' }, R(t.netDue))));
-    const blockers = $('payrollBlockers');
-    blockers.hidden = !run.blockers.length; blockers.textContent = run.blockers.join(' ');
+  // ---------- open shifts ----------
+  async function shifts() {
+    const list = await api('/api/employer/open-shifts');
+    const today = new Date().toLocaleDateString('en-CA', tz);
+    const form = h('form', { class: 'inline', onsubmit: async e => {
+      e.preventDefault(); const f = new FormData(e.target);
+      const at = (d, t) => new Date(d + 'T' + t + ':00+02:00').toISOString();
+      let ends = at(f.get('date'), f.get('end'));
+      if (f.get('end') <= f.get('start')) ends = new Date(new Date(ends).getTime() + 86400000).toISOString(); // past midnight
+      const r = await act(() => api('/api/employer/open-shifts', { method: 'POST', body: JSON.stringify({
+        siteId: f.get('site'), startsAt: at(f.get('date'), f.get('start')), endsAt: ends, bonus: +f.get('bonus') || 0, note: f.get('note') }) }));
+      if (r) { toast('Posted. ' + r.notified + ' off-duty worker' + (r.notified === 1 ? '' : 's') + ' can see it now.'); e.target.reset(); }
+    } },
+      h('label', {}, 'Site', h('select', { name: 'site' }, ...dash.sites.map(s => h('option', { value: s.id }, s.name)))),
+      h('label', {}, 'Date', h('input', { name: 'date', type: 'date', value: today, required: true })),
+      h('label', {}, 'From', h('input', { name: 'start', type: 'time', value: '07:00', required: true })),
+      h('label', {}, 'To', h('input', { name: 'end', type: 'time', value: '16:00', required: true })),
+      h('label', {}, 'Bonus (R)', h('input', { name: 'bonus', type: 'number', min: 0, step: '1', placeholder: '0', style: 'width:90px' })),
+      h('label', {}, 'Note', h('input', { name: 'note', placeholder: 'e.g. Cover for Sipho' })),
+      h('button', { class: 'primary', type: 'submit' }, 'Post shift'));
+    const pill = s => s.expired ? h('span', { class: 'pill grey' }, s.status === 'OPEN' ? 'Nobody took it' : 'Missed')
+      : h('span', { class: 'pill ' + ({ OPEN: 'amber', CLAIMED: '', COMPLETED: '', CANCELLED: 'grey' }[s.status]) },
+        { OPEN: 'Waiting for someone', CLAIMED: 'Taken', COMPLETED: 'Done, paid in full', CANCELLED: 'Cancelled' }[s.status]);
+    const rows = list.map(s => h('tr', {}, cell(day(s.startsAt) + ' ' + time(s.startsAt) + '–' + time(s.endsAt)), cell(s.siteName),
+      cell(+s.bonus ? R(s.bonus) : '–', 1), cell(pill(s)), cell(s.claimedByName || h('span', { class: 'muted' }, '–')),
+      cell(s.note || ''), h('td', { class: 'num' }, (s.status === 'OPEN' || (s.status === 'CLAIMED' && !s.sessionId)) && !s.expired
+        ? h('button', { onclick: () => act(() => api('/api/employer/open-shifts/' + s.id + '/cancel', { method: 'POST' }), 'Shift cancelled') }, 'Cancel') : null)));
+    return [section('Post an urgent shift', 'off-duty workers see it in their app; the first to take it gets it', form),
+      section('Open shifts', 'the worker is paid the shift and bonus in full when they clock out',
+        table(['When', 'Site', 'Bonus ', 'Status', 'Taken by', 'Note', ' '], rows, 'No open shifts posted yet'))];
+  }
+
+  // ---------- projects ----------
+  async function projects() {
+    const list = await api('/api/employer/projects');
+    const create = h('form', { class: 'inline', onsubmit: async e => {
+      e.preventDefault(); const f = new FormData(e.target);
+      await act(() => api('/api/employer/projects', { method: 'POST', body: JSON.stringify({ name: f.get('name'), budget: +f.get('budget') }) }), 'Budget set aside');
+    } },
+      h('label', {}, 'Project', h('input', { name: 'name', required: true, placeholder: 'e.g. Boundary wall, Erf 1203' })),
+      h('label', {}, 'Budget (R)', h('input', { name: 'budget', type: 'number', min: 1, step: '0.01', required: true, style: 'width:130px' })),
+      h('button', { class: 'primary', type: 'submit' }, 'Set budget aside'));
+    const active = dash.workers.filter(w => w.active);
+    const cards = list.map(p => {
+      const ms = p.milestones.map(m => h('div', { class: 'ms' },
+        h('div', {}, h('b', {}, m.name), h('div', { class: 'muted small' }, m.workers.join(', ') + (m.releasedAt ? ' · paid ' + day(m.releasedAt) : ''))),
+        h('div', { class: 'num' }, R(m.amount)),
+        h('div', {}, m.status === 'PENDING' && p.status === 'ACTIVE'
+          ? [h('button', { class: 'primary', onclick: () => confirm('Pay ' + R(m.amount) + ' to ' + m.workers.join(', ') + ' now?') && act(() => api('/api/employer/projects/' + p.id + '/milestones/' + m.id + '/verify', { method: 'POST' }), 'Milestone verified. Workers are being paid.') }, 'Verify and pay'), ' ',
+             h('button', { onclick: () => act(() => api('/api/employer/projects/' + p.id + '/milestones/' + m.id + '/cancel', { method: 'POST' }), 'Milestone cancelled') }, 'Cancel')]
+          : h('span', { class: 'status ' + m.status }, { RELEASED: 'Paid', CANCELLED: 'Cancelled', PENDING: 'Waiting' }[m.status]))));
+      const add = p.status === 'ACTIVE' ? h('form', { class: 'inline', style: 'border-top:1px solid var(--rule)', onsubmit: async e => {
+        e.preventDefault(); const f = new FormData(e.target);
+        await act(() => api('/api/employer/projects/' + p.id + '/milestones', { method: 'POST', body: JSON.stringify({ name: f.get('name'), amount: +f.get('amount'), workerIds: f.getAll('w') }) }), 'Milestone added');
+      } },
+        h('label', {}, 'Milestone', h('input', { name: 'name', required: true, placeholder: 'e.g. Foundations' })),
+        h('label', {}, 'Pays (R)', h('input', { name: 'amount', type: 'number', min: 1, max: p.unallocated, step: '0.01', required: true, style: 'width:110px' })),
+        h('div', { class: 'field' }, 'Split equally between', h('div', { class: 'checks' }, ...active.map(w => h('label', {}, h('input', { type: 'checkbox', name: 'w', value: w.id }), w.name)))),
+        h('button', { type: 'submit' }, 'Add milestone')) : null;
+      return h('section', {}, h('h2', {}, p.name, h('span', { class: 'pill' + (p.status === 'CLOSED' ? ' grey' : '') }, p.status === 'ACTIVE' ? 'Active' : 'Closed'),
+          h('span', { class: 'spacer' }),
+          h('span', { class: 'hint num' }, 'Budget ' + R(p.budget) + ' · paid ' + R(p.released) + ' · still set aside ' + R(p.escrowBalance) + ' · not yet allocated ' + R(p.unallocated)),
+          p.status === 'ACTIVE' ? h('button', { onclick: () => confirm('Close ' + p.name + '? ' + R(p.escrowBalance) + ' goes back to your account and unpaid milestones are cancelled.') && act(() => api('/api/employer/projects/' + p.id + '/close', { method: 'POST' }), 'Project closed') }, 'Close project') : null),
+        ...(ms.length ? ms : [h('div', { class: 'empty' }, 'No milestones yet')]), add);
+    });
+    return [section('New project', 'the budget is set aside; verified milestones are paid straight from it', create), ...cards];
+  }
+
+  // ---------- payroll ----------
+  async function payroll() {
+    const run = await api('/api/employer/payroll/' + payrollPeriod);
+    const months = [];
+    for (let i = 1; i <= 6; i++) { const d = new Date(dash.period + '-01T12:00:00Z'); d.setUTCMonth(d.getUTCMonth() - i); months.push(d.toISOString().slice(0, 7)); }
+    const picker = h('select', { onchange: e => { payrollPeriod = e.target.value; render(); } }, ...months.map(m => h('option', { value: m, selected: m === payrollPeriod }, monthName(m))));
+    const lines = run.lines.map(l => h('tr', {}, cell(l.workerName), cell((l.minutes / 60).toFixed(1), 1), cell(R(l.gross), 1),
+      cell(R(l.payeFinal), 1), cell(R(l.uif), 1), cell(R(+l.advances + +l.fees), 1), cell(R(l.netDue), 1)));
+    const t = run.totals, s = run.sars;
     const words = { OPEN: 'Not locked. Figures are a preview.', LOCKED: 'Locked. PAYE recalculated on actual earnings.', APPROVED: 'Approved. Salaries settled in the ledger.' };
-    $('payrollStatus').textContent = words[run.status];
-    $('lockBtn').disabled = run.status !== 'OPEN' || run.blockers.length > 0 || !run.lines.length;
-    $('approveBtn').disabled = run.status !== 'LOCKED';
-    $('bankBtn').disabled = run.status !== 'APPROVED';
+    const tbl = table(['Name', 'Hours ', 'Gross ', 'PAYE ', 'UIF ', 'Paid early ', 'Pay on payday '], lines, 'No pay in this month');
+    tbl.append(h('tfoot', {}, h('tr', {}, cell('Total'), cell(''), cell(R(t.gross), 1), cell(R(t.paye), 1), cell(R(t.uif), 1), cell(R(+t.advances + +t.fees), 1), cell(R(t.netDue), 1))));
+    return [h('section', {}, h('h2', {}, 'Payroll', picker),
+      run.blockers.length ? h('div', { class: 'blockers' }, run.blockers.join(' ')) : null, tbl,
+      h('div', { class: 'sars' }, h('span', { class: 'muted' }, 'Pay SARS (EMP201) by ' + longDay(s.dueBy) + ':'),
+        h('span', {}, 'PAYE ', h('b', {}, R(s.paye))), h('span', {}, 'UIF ', h('b', {}, R(s.uif))), h('span', {}, 'SDL ', h('b', {}, R(s.sdl))),
+        h('span', {}, 'Total ', h('b', {}, R(s.total)))),
+      h('div', { class: 'bar' }, h('span', { class: 'muted' }, words[run.status]), h('span', { class: 'spacer' }),
+        h('button', { disabled: run.status !== 'OPEN' || run.blockers.length > 0 || !run.lines.length, onclick: () => act(() => api('/api/employer/payroll/' + payrollPeriod + '/lock', { method: 'POST' }), 'Month locked') }, 'Lock month'),
+        h('button', { class: 'primary', disabled: run.status !== 'LOCKED', onclick: () => act(() => api('/api/employer/payroll/' + payrollPeriod + '/approve', { method: 'POST' }), 'Payroll approved') }, 'Approve payroll'),
+        h('button', { disabled: run.status !== 'APPROVED', onclick: download }, 'Download bank file')))];
   }
-
-  async function action(path, done) {
-    try { await api('/api/employer/payroll/' + payrollPeriod + path, { method: 'POST' }); toast(done); await load(); }
-    catch (e) { toast(e.message); }
-  }
-  $('lockBtn').addEventListener('click', () => action('/lock', 'Month locked'));
-  $('approveBtn').addEventListener('click', () => action('/approve', 'Payroll approved'));
-  $('bankBtn').addEventListener('click', async () => {
+  async function download() {
     try {
       const blob = await (await api('/api/employer/payroll/' + payrollPeriod + '/bank-file')).blob();
-      const a = el('a', { href: URL.createObjectURL(blob), download: 'mvuzo-salaries-' + payrollPeriod + '.csv' });
+      const a = h('a', { href: URL.createObjectURL(blob), download: 'mvuzo-salaries-' + payrollPeriod + '.csv' });
       document.body.append(a); a.click(); a.remove();
     } catch (e) { toast(e.message); }
-  });
+  }
 
-  function start() { clearInterval(timer); timer = setInterval(() => load().catch(() => {}), 5000); }
+  // ---------- settings ----------
+  function settings() {
+    const e = dash.employer;
+    const form = h('form', { class: 'inline', onsubmit: async ev => {
+      ev.preventDefault(); const f = new FormData(ev.target);
+      await act(() => api('/api/employer/settings', { method: 'POST', body: JSON.stringify({
+        advanceLimitPct: +f.get('pct') / 100, payoutFee: +f.get('fee'), minPayout: +f.get('min'), sdlLiable: f.get('sdl') === 'on' }) }), 'Settings saved');
+    } },
+      h('label', {}, 'Workers can take up to (% of net earned)', h('input', { name: 'pct', type: 'number', min: 0, max: 100, value: Math.round(e.advanceLimitPct * 100), style: 'width:120px' })),
+      h('label', {}, 'Fee per early payout (R)', h('input', { name: 'fee', type: 'number', min: 0, max: 100, step: '0.01', value: e.payoutFee, style: 'width:120px' })),
+      h('label', {}, 'Smallest payout (R)', h('input', { name: 'min', type: 'number', min: 1, step: '0.01', value: e.minPayout, style: 'width:120px' })),
+      h('label', { class: 'field', style: 'flex-direction:row;align-items:center;gap:8px;color:var(--ink);font-size:13px;padding-bottom:8px' },
+        h('input', { type: 'checkbox', name: 'sdl', checked: e.sdlLiable }), 'We pay SDL (annual payroll over R500,000)'),
+      h('button', { class: 'primary', type: 'submit' }, 'Save'));
+    return [section('Settings', 'open shifts and milestones are always paid in full; these apply to early pay', form)];
+  }
 
-  if (key) load().then(start).catch(() => showGate()); else showGate();
+  function start() { clearInterval(timer); timer = setInterval(() => render().catch(() => {}), 8000); }
+  if (key) render().then(start).catch(() => showGate()); else showGate();
 })();
 </script>
 </body>

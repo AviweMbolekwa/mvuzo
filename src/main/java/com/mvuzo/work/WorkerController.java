@@ -3,6 +3,7 @@ package com.mvuzo.work;
 import com.mvuzo.auth.AuthFilter;
 import com.mvuzo.employer.Directory;
 import com.mvuzo.common.Money;
+import com.mvuzo.config.MvuzoProperties;
 import com.mvuzo.pay.Earnings;
 import com.mvuzo.pay.PayCalculator;
 import com.mvuzo.payout.Essentials;
@@ -41,9 +42,11 @@ public class WorkerController {
     private final OpenShiftService openShifts;
     private final Earnings earnings;
     private final PayCalculator pay;
+    private final MvuzoProperties props;
 
     public WorkerController(ClockService clock, PayoutService payouts, Directory directory, OpenShiftService openShifts,
-                            Earnings earnings, PayCalculator pay) {
+                            Earnings earnings, PayCalculator pay, MvuzoProperties props) {
+        this.props = props;
         this.clock = clock;
         this.payouts = payouts;
         this.directory = directory;
@@ -69,6 +72,7 @@ public class WorkerController {
         body.put("clockedInSiteId", open == null ? null : open.siteId());
         body.put("onOpenShift", open != null && open.openShiftId() != null);
         body.put("balance", payouts.balance(workerId));
+        body.put("demoMode", props.seedDemo());
         return body;
     }
 

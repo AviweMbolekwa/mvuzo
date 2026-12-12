@@ -223,6 +223,7 @@ class FeaturesIntegrationTest {
             net = net.add(x.amount());
         }
         assertThat(net).isEqualByComparingTo("5940.00"); // 2 x 3000 less 1% UIF; under the tax threshold
+        assertThat(projects.view(employerId, projectId).escrowBalance()).isEqualByComparingTo("4000.00");
 
         var closed = projects.close(employerId, projectId);
         assertThat(closed.status()).isEqualTo("CLOSED");

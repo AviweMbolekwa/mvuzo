@@ -107,12 +107,21 @@ public class ProjectService {
         BigDecimal share = amount.divide(BigDecimal.valueOf(workerIds.size()), 2, RoundingMode.DOWN);
         BigDecimal remainder = amount.subtract(share.multiply(BigDecimal.valueOf(workerIds.size())));
         Instant now = clock.instant();
+        BigDecimal paidNet = Money.ZERO;
         for (int i = 0; i < workerIds.size(); i++) {
             Directory.Worker w = directory.worker(workerIds.get(i));
             BigDecimal gross = i == 0 ? share.add(remainder) : share;
             String memo = w.fullName() + ": " + m.get("name") + " (" + project + ")";
             SessionPay pay = earnings.recordExtra(w, "MILESTONE", milestoneId, gross, now, memo);
             payouts.createInstant(w, pay.net(), "MILESTONE", "milestone:" + milestoneId, projectId, memo + " paid");
+            paidNet = paidNet.add(pay.net());
+        }
+        // Tax withheld goes to SARS from the employer's main account with the month's EMP201, not from the project
+        BigDecimal withheld = amount.subtract(paidNet);
+        if (withheld.signum() > 0) {
+            ledger.post("MILESTONE_TAX", milestoneId, "Tax withheld on " + m.get("name") + " moved to the main account",
+                    List.of(debit(Ledger.employerBank(employerId), Kind.ASSET, withheld),
+                            credit(Ledger.escrowCash(employerId, projectId), Kind.ASSET, withheld)));
         }
         jdbc.update("update milestone set status = 'RELEASED', released_at = ? where id = ?", Times.db(now), milestoneId);
         return view(employerId, projectId);

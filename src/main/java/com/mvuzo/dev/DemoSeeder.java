@@ -4,7 +4,9 @@ import com.mvuzo.common.ApiException;
 import com.mvuzo.common.Times;
 import com.mvuzo.employer.Directory;
 import com.mvuzo.payout.PayoutService;
+import com.mvuzo.employer.ProjectService;
 import com.mvuzo.work.ClockService;
+import com.mvuzo.work.OpenShiftService;
 import com.mvuzo.work.ClockService.ClockRequest;
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -54,13 +56,18 @@ public class DemoSeeder implements ApplicationRunner {
     private final ClockService clockService;
     private final PayoutService payouts;
     private final Clock clock;
+    private final OpenShiftService openShifts;
+    private final ProjectService projects;
     private final Random random = new Random(42);
 
-    public DemoSeeder(Directory directory, ClockService clockService, PayoutService payouts, Clock clock) {
+    public DemoSeeder(Directory directory, ClockService clockService, PayoutService payouts, Clock clock,
+                      OpenShiftService openShifts, ProjectService projects) {
         this.directory = directory;
         this.clockService = clockService;
         this.payouts = payouts;
         this.clock = clock;
+        this.openShifts = openShifts;
+        this.projects = projects;
     }
 
     @Override
@@ -78,13 +85,13 @@ public class DemoSeeder implements ApplicationRunner {
                 Mvuzo demo sign-in keys (local demo data only)
 
                 Employer dashboard key (paste it at http://localhost:8080):
-                """).append(employer.secret()).append("\n\nWorker tokens (Authorization: Bearer <token>):\n");
+                """).append(employer.secret()).append("\n\nWorker app links (open one on a phone or in a private window):\n");
         List<UUID> workers = new ArrayList<>();
         for (Person p : PEOPLE) {
             var created = directory.createWorker(emp, p.name(), new BigDecimal(p.rate()), new BigDecimal("176"),
                     p.dob(), p.bank(), p.last4());
             workers.add(created.value().id());
-            creds.append(String.format("%-16s %s%n", p.name(), created.secret()));
+            creds.append(String.format("%-16s http://localhost:8080/app/#t=%s%n", p.name(), created.secret()));
         }
 
         Instant now = clock.instant();
@@ -116,6 +123,29 @@ public class DemoSeeder implements ApplicationRunner {
         requestPayout(workers.get(0), "300.00");
         requestPayout(workers.get(3), "200.00"); // account 0000: the fake bank fails it and it is reversed
         requestPayout(workers.get(2), "250.00");
+
+        // An urgent shift nobody has taken yet, and one Lerato has already claimed
+        LocalDate tomorrow = today.plusDays(1);
+        openShifts.post(emp, site.id(), at(tomorrow, LocalTime.of(7, 0)), at(tomorrow, LocalTime.of(16, 0)),
+                new BigDecimal("250.00"), "Cover for a sick day");
+        var claimed = openShifts.post(emp, site.id(), at(tomorrow.plusDays(1), LocalTime.of(18, 0)),
+                at(tomorrow.plusDays(1), LocalTime.of(23, 0)), new BigDecimal("150.00"), "Night pour, slab 2");
+        openShifts.claim(workers.get(2), claimed.shift().id());
+
+        // A project with one milestone paid and one waiting for the site manager
+        var wall = projects.create(emp, "Boundary wall, Erf 1203", new BigDecimal("24000.00"));
+        wall = projects.addMilestone(emp, wall.id(), "Foundations", new BigDecimal("6000.00"),
+                List.of(workers.get(0), workers.get(1)));
+        projects.verify(emp, wall.id(), wall.milestones().get(0).id());
+        projects.addMilestone(emp, wall.id(), "Brickwork to wall plate", new BigDecimal("9000.00"),
+                List.of(workers.get(0), workers.get(1), workers.get(2)));
+
+        // Airtime bought from earned wages, no fee (a made-up number)
+        try {
+            payouts.buyEssential(workers.get(2), "AIRTIME", "MTN", "0820000000", new BigDecimal("50.00"), "seed-airtime");
+        } catch (ApiException e) {
+            log.info("Skipped the demo airtime: {}", e.getMessage());
+        }
 
         Files.createDirectories(CREDENTIALS.getParent());
         Files.writeString(CREDENTIALS, creds.toString());

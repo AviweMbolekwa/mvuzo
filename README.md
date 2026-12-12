@@ -4,7 +4,13 @@ Workers clock in at the job site with GPS and a selfie. Each verified shift beco
 
 *Umvuzo* is isiXhosa and isiZulu for wages or reward.
 
-This repo is the backend engine (Java 21, Spring Boot 3, PostgreSQL) plus a small employer dashboard. Payouts go to a simulated bank, so no real money moves.
+It also covers the money that doesn't wait for payday:
+
+- **Open shifts.** A manager posts an urgent shift with a bonus. Off-duty workers see it in the app, the first to tap it gets it, and the shift plus bonus is paid in full the moment they clock out.
+- **Essentials with no fee.** Airtime, data, prepaid electricity or a grocery voucher, bought from wages already earned.
+- **Project budgets.** The employer sets a budget aside for a job. When a manager verifies a milestone, the workers on it are paid their share straight away.
+
+The repo holds the engine (Java 21, Spring Boot 3, PostgreSQL), a worker phone app and an employer dashboard. Payouts and vouchers are simulated, so no real money moves.
 
 ## Run it
 
@@ -12,12 +18,20 @@ This repo is the backend engine (Java 21, Spring Boot 3, PostgreSQL) plus a smal
 ./run.sh
 ```
 
-Then open http://localhost:8080. The first start downloads PostgreSQL 16 into the project and loads a demo company: five workers, last month's and this month's shifts, a few early payouts and one rejected clock-in. The employer key and worker tokens are written to `data/demo-credentials.txt`.
+Then open http://localhost:8080 for the employer dashboard. The first start downloads PostgreSQL 16 into the project and loads a demo company: five workers, last month's and this month's shifts, early payouts, one rejected clock-in, two open shifts and a project with one milestone paid. The employer key and each worker's app link are written to `data/demo-credentials.txt`.
+
+The worker app is at http://localhost:8080/app/. Phones only allow GPS and the camera over HTTPS, so to use a real phone on the same Wi-Fi:
+
+```bash
+./run.sh --lan   # adds https://<your computer's IP>:8443 with a self-signed certificate
+```
+
+In the demo, the app also offers "pretend I'm at the site" and a placeholder photo, so it can be tried at a desk.
 
 Needs Java 21 and Maven. No Docker or database install.
 
 ```bash
-mvn test   # 15 tests, against a real PostgreSQL
+mvn test   # 22 tests, against a real PostgreSQL
 ```
 
 ## How the money moves
@@ -32,6 +46,12 @@ Every action posts a journal to an append-only ledger. Debits are positive, cred
 | Bank rejects the payout | Payout clearing · Fee income | Worker's wages payable (a reversal) |
 | Month locked | PAYE difference between estimate and final, either way |  |
 | Payroll approved | Worker's wages payable (what's left) | Employer bank |
+| Open-shift bonus or milestone earned | Wages expense · UIF expense | Worker's wages payable · PAYE payable · UIF payable |
+| Essentials bought | Worker's wages payable | Payout clearing, then Employer bank at once |
+| Project funded | Project escrow | Employer bank |
+| Milestone paid out | Payout clearing | Project escrow (net pay); the tax withheld moves back to Employer bank |
+| Project closed | Employer bank | Project escrow (whatever is left) |
+| Month locked, SDL payer | SDL expense (1% of gross) | SDL payable |
 
 PostgreSQL enforces this. A deferred constraint trigger rejects any transaction whose journal doesn't balance, and triggers block `UPDATE` and `DELETE` on journals and postings. Mistakes are fixed with reversing journals.
 
@@ -41,7 +61,12 @@ PostgreSQL enforces this. A deferred constraint trigger rejects any transaction 
 - **Pay:** gross = minutes × hourly rate. During the month PAYE is withheld at the worker's effective rate on their expected monthly earnings, so an early payout never includes money owed to SARS. UIF is 1% from the worker and 1% from the employer, capped at R177.12 a month each.
 - **Early payouts:** up to the employer's limit (50% in the demo) of net pay earned this month, less what's already been taken, including fees. Every request needs an `Idempotency-Key`: sending it again returns the first payout instead of paying twice. Requests for the same worker are serialised with a row lock, so parallel requests can't overdraw.
 - **Bank webhooks:** signed with HMAC-SHA256 and checked in constant time. Duplicates are ignored; a settled payout can't later be marked failed.
-- **Month end:** a month can't be locked until it has ended, nobody is still clocked in from it, and no payout is still in flight. Locking recalculates PAYE on the month's actual gross and posts the difference.
+- **Open shifts:** a worker can't take a shift while clocked in, or one that overlaps a shift they already have. When several tap at once, row locks let exactly one win; the rest are told someone else took it. They can clock in from 30 minutes before the start.
+- **Paid in full:** open shifts and milestones don't count towards the early-pay limit and carry no fee. The limit applies only to ordinary shift pay.
+- **Essentials:** come out of the same limit as early pay, with no fee. Phone numbers, meter numbers and amounts are checked before anything is issued.
+- **Projects:** milestones can't add up to more than the budget. A milestone is split equally between its workers (the first gets any odd cent). A project can't close while one of its payouts is in flight.
+- **Month end:** a month can't be locked until it has ended, nobody is still clocked in from it, and no payout is still in flight. Locking recalculates PAYE on the month's actual gross, posts the difference and, for employers who pay it, posts SDL. The payroll screen shows the EMP201 total (PAYE, both halves of UIF, SDL) and its due date: the 7th of the next month, or the Friday before when that's a weekend.
+- **Lost phone:** the employer can issue a new app link, which stops the old one working, or deactivate a worker who isn't on shift.
 
 Tax figures are SARS's 2027 tax year (1 March 2026 – 28 February 2027), from [Rates of Tax for Individuals](https://www.sars.gov.za/tax-rates/income-tax/rates-of-tax-for-individuals/). The UIF ceiling is R17,712 a month.
 
@@ -52,10 +77,17 @@ Employer endpoints take `X-Api-Key`. Worker endpoints take `Authorization: Beare
 | | |
 |---|---|
 | `POST /api/worker/clock-in`, `/clock-out` | `{siteId, lat, lng, accuracyM, selfie}` (selfie as base64 JPEG/PNG) |
-| `GET /api/worker/balance` | Earned this month, already taken, available now |
+| `GET /api/worker/me`, `/balance` | Profile and earnings: earned, paid in full, taken early, available now, still coming on payday |
 | `POST /api/worker/payouts` | `{amount}` plus an `Idempotency-Key` header |
+| `GET /api/worker/open-shifts`, `POST …/{id}/claim` | Shifts on offer and the worker's own; take one |
+| `GET`, `POST /api/worker/essentials` | The catalogue; buy `{type, network, recipient, amount}` with an `Idempotency-Key` |
 | `GET /api/employer/dashboard` | Who's on site, workers' balances, clock-in activity, payouts |
 | `POST /api/employer/workers`, `/sites` | Add a worker (returns their token once) or a geofenced site |
+| `POST /api/employer/workers/{id}/reset-token`, `/active` | New app link; deactivate or reactivate |
+| `POST /api/employer/settings` | Early-pay limit, fee, minimum, SDL |
+| `GET`, `POST /api/employer/open-shifts`, `POST …/{id}/cancel` | Post an urgent shift with a bonus |
+| `GET`, `POST /api/employer/projects` | Set a budget aside |
+| `POST /api/employer/projects/{id}/milestones`, `…/{m}/verify`, `…/{m}/cancel`, `/close` | Milestones, payment on verification, return of what's left |
 | `GET /api/employer/payroll/{yyyy-mm}` | Preview, or the locked run |
 | `POST /api/employer/payroll/{yyyy-mm}/lock`, `/approve` | Close the month, then settle it |
 | `GET /api/employer/payroll/{yyyy-mm}/bank-file` | CSV of salary payments |
@@ -64,9 +96,11 @@ Employer endpoints take `X-Api-Key`. Worker endpoints take `Authorization: Beare
 
 ## What's simulated
 
+- **Vouchers:** airtime, data, electricity and grocery codes are random numbers. A real launch needs a VAS provider.
 - **Payouts:** the bank is a stand-in that calls the webhook back after 1.5 seconds. Accounts ending in 0000 fail, so the reversal path can be seen. A real launch needs a licensed payment partner and a check of how South African rules treat earned-wage access.
 - **Selfies:** stored and checked for reuse, but not matched against the worker's face.
-- **PAYE:** salary-only. No medical aid credits, retirement fund deductions or directives, and SDL isn't posted.
+- **PAYE:** salary-only. No medical aid credits, retirement fund deductions or directives. Bonuses and milestones are taxed at the worker's effective rate during the month and trued up at month end like the rest of their pay.
+- **Notifications:** the app shows a browser notification for new open shifts while it's open. Push to a closed app would need a push service.
 - **Bank file:** plain CSV, not a bank's bulk-payment format.
 - **GPS:** a rooted phone can fake its location. The geofence raises the bar but doesn't remove the risk.
 
@@ -74,13 +108,14 @@ Employer endpoints take `X-Api-Key`. Worker endpoints take `Authorization: Beare
 
 ```
 src/main/java/com/mvuzo/
-  work/      clock-in/out, geofence, selfies, worker API
-  pay/       SARS tax table, PAYE and UIF
+  work/      clock-in/out, geofence, selfies, open shifts, worker API
+  pay/       SARS tax table, PAYE, UIF, earnings postings
   ledger/    double-entry ledger
-  payout/    early payouts, bank provider, signed webhooks
-  payroll/   month-end lock, approve, bank file
-  employer/  employers, sites, workers, dashboard API
+  payout/    early payouts, instant payouts, essentials, bank provider, signed webhooks
+  payroll/   month-end lock, SDL, EMP201, approve, bank file
+  employer/  employers, sites, workers, projects, dashboard API
   dev/       demo data
 src/main/resources/db/migration/   schema, ledger triggers
 src/main/resources/static/         employer dashboard
+src/main/resources/static/app/     worker phone app (installable PWA)
 ```

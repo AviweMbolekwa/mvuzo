@@ -1,0 +1,11 @@
+{
+  "name": "Mvuzo",
+  "short_name": "Mvuzo",
+  "description": "Clock in, see what you've earned, and take it before payday.",
+  "start_url": "/app/",
+  "scope": "/app/",
+  "display": "standalone",
+  "background_color": "#f6f5f1",
+  "theme_color": "#1f5d4c",
+  "icons": [{ "src": "/app/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

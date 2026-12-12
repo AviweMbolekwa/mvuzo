@@ -40,3 +40,19 @@ mvuzo:
   seed-demo: true
   embedded-db:
     enabled: true
+
+---
+# ./run.sh --lan : HTTPS on 8443 with a self-signed certificate, so a phone on the same Wi-Fi can use the worker app
+spring:
+  config:
+    activate:
+      on-profile: lan
+server:
+  port: 8443
+  ssl:
+    enabled: true
+    key-store: file:data/lan-keystore.p12
+    key-store-type: PKCS12
+    key-store-password: ${MVUZO_LAN_KEYSTORE_PASSWORD}
+mvuzo:
+  extra-http-port: 8080

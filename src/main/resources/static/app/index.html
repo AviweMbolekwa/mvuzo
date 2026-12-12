@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f5d4c">
+<link rel="manifest" href="/app/manifest.webmanifest">
+<link rel="icon" href="/app/icon.svg">
+<link rel="apple-touch-icon" href="/app/icon.svg">
+<title>Mvuzo</title>
+<style>
+  :root {
+    --paper: #f6f5f1; --card: #fffefb; --ink: #1d1f1c; --muted: #6b6e66; --rule: #e3e1da;
+    --accent: #1f5d4c; --accent-soft: #e5efe9; --warn: #9a3b1d; --warn-soft: #f7e9e2; --amber: #8a6410;
+  }
+  [hidden] { display: none !important; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: var(--paper); color: var(--ink);
+    font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; -webkit-font-smoothing: antialiased; }
+  .num { font-variant-numeric: tabular-nums; }
+  .wrap { max-width: 480px; margin: 0 auto; padding: 16px 16px calc(96px + env(safe-area-inset-bottom)); }
+  header { display: flex; align-items: baseline; gap: 8px; padding: 18px 16px 6px; max-width: 480px; margin: 0 auto; }
+  header .hi { font-size: 20px; font-weight: 650; letter-spacing: -0.01em; }
+  header .emp { color: var(--muted); font-size: 14px; }
+  .card { background: var(--card); border: 1px solid var(--rule); border-radius: 16px; padding: 18px; margin-bottom: 14px; }
+  .label { color: var(--muted); font-size: 13px; }
+  .big { font-size: 38px; font-weight: 650; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; line-height: 1.1; margin: 4px 0; }
+  .row { display: flex; justify-content: space-between; align-items: baseline; padding: 9px 0; border-top: 1px solid var(--rule); }
+  .row:first-of-type { border-top: 0; }
+  .row b { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .muted { color: var(--muted); }
+  .small { font-size: 13px; }
+  button { font: inherit; border: 0; border-radius: 12px; padding: 14px 16px; width: 100%; cursor: pointer;
+    background: var(--accent); color: #fff; font-weight: 600; font-size: 16px; }
+  button.secondary { background: var(--card); color: var(--ink); border: 1px solid var(--rule); font-weight: 500; }
+  button.danger { background: var(--ink); }
+  button:disabled { opacity: .5; }
+  .chip { display: inline-block; width: auto; padding: 8px 14px; border-radius: 99px; font-size: 14px; font-weight: 500;
+    background: var(--card); color: var(--ink); border: 1px solid var(--rule); margin: 0 6px 6px 0; }
+  .chip.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  input, select { font: inherit; width: 100%; padding: 12px 14px; border: 1px solid var(--rule); border-radius: 12px;
+    background: var(--card); color: var(--ink); margin: 6px 0 12px; }
+  .amount { font-size: 28px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .status-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); margin-right: 8px;
+    animation: pulse 2s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .35; } }
+  @media (prefers-reduced-motion: reduce) { .status-dot { animation: none; } }
+  .note { background: var(--warn-soft); color: var(--warn); border-radius: 12px; padding: 12px 14px; font-size: 14px; margin-bottom: 12px; }
+  .ok { background: var(--accent-soft); color: var(--accent); border-radius: 12px; padding: 12px 14px; font-size: 14px; margin-bottom: 12px; }
+  .code { font: 600 20px/1.3 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: .04em; text-align: center;
+    padding: 14px; border: 1px dashed var(--accent); border-radius: 12px; margin: 10px 0 4px; }
+  .list-item { padding: 14px 0; border-top: 1px solid var(--rule); }
+  .list-item:first-child { border-top: 0; padding-top: 0; }
+  .list-item .top { display: flex; justify-content: space-between; gap: 10px; }
+  .bonus { color: var(--accent); font-weight: 600; white-space: nowrap; }
+  .SETTLED { color: var(--accent); } .FAILED { color: var(--warn); } .PENDING { color: var(--amber); }
+  nav { position: fixed; bottom: 0; left: 0; right: 0; background: var(--card); border-top: 1px solid var(--rule);
+    display: flex; justify-content: center; padding-bottom: env(safe-area-inset-bottom); }
+  nav .in { display: flex; max-width: 480px; width: 100%; }
+  nav a { flex: 1; text-align: center; padding: 12px 0 14px; color: var(--muted); text-decoration: none; font-size: 13px; font-weight: 500; position: relative; }
+  nav a.on { color: var(--accent); }
+  nav a .badge { position: absolute; top: 8px; left: calc(50% + 16px); width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
+  .sheet { position: fixed; inset: 0; background: rgba(29,31,28,.45); display: flex; align-items: flex-end; justify-content: center; z-index: 10; }
+  .sheet .panel { background: var(--paper); width: 100%; max-width: 480px; border-radius: 20px 20px 0 0; padding: 20px 16px calc(20px + env(safe-area-inset-bottom)); }
+  .sheet h2 { margin: 0 0 6px; font-size: 19px; }
+  video, .preview { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; border-radius: 14px; background: #222; display: block; margin: 12px 0; transform: scaleX(-1); }
+  .preview { transform: none; }
+  .stack > * + * { margin-top: 10px; }
+  label.check { display: flex; gap: 10px; align-items: center; font-size: 14px; color: var(--muted); margin: 4px 0 12px; }
+  label.check input { width: auto; margin: 0; }
+  h3 { font-size: 15px; margin: 0 0 10px; }
+</style>
+</head>
+<body>
+
+<div id="signin" class="wrap" hidden>
+  <div class="card" style="margin-top: 14vh">
+    <h2 style="margin:0 0 6px">Welcome to Mvuzo</h2>
+    <p class="muted" style="margin:0 0 14px">Open the link your manager sent you. Or paste the code from it here.</p>
+    <input id="tokenInput" placeholder="wrk_…" autocomplete="off" spellcheck="false" aria-label="Your code">
+    <div class="note" id="signinError" hidden></div>
+    <button id="signinBtn">Continue</button>
+  </div>
+</div>
+
+<div id="app" hidden>
+  <header><span class="hi" id="hello"></span><span class="emp" id="emp"></span></header>
+  <div class="wrap">
+    <section id="tab-today"></section>
+    <section id="tab-cash" hidden></section>
+    <section id="tab-shifts" hidden></section>
+    <section id="tab-history" hidden></section>
+  </div>
+  <nav><div class="in">
+    <a href="#today" data-tab="today" class="on">Today</a>
+    <a href="#cash" data-tab="cash">Cash out</a>
+    <a href="#shifts" data-tab="shifts">Shifts<span class="badge" id="shiftBadge" hidden></span></a>
+    <a href="#history" data-tab="history">History</a>
+  </div></nav>
+</div>
+
+<div id="sheet" class="sheet" hidden><div class="panel" id="panel"></div></div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const TOKEN = 'mvuzo.workerToken';
+  const fmt = new Intl.NumberFormat('en-ZA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const R = v => 'R' + fmt.format(Number(v || 0));
+  const tz = { timeZone: 'Africa/Johannesburg' };
+  const time = iso => new Date(iso).toLocaleTimeString('en-ZA', { hour: '2-digit', minute: '2-digit', ...tz });
+  const day = iso => new Date(iso).toLocaleDateString('en-ZA', { weekday: 'short', day: 'numeric', month: 'short', ...tz });
+  const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random().toString(16).slice(2));
+
+  // Token from an invite link (#t=...) is saved, then removed from the address bar
+  const fromLink = new URLSearchParams(location.hash.slice(1)).get('t');
+  if (fromLink) { localStorage.setItem(TOKEN, fromLink); history.replaceState(null, '', '/app/'); }
+  let token = localStorage.getItem(TOKEN);
+  let me = null, tick = null, seenShifts = new Set(JSON.parse(localStorage.getItem('mvuzo.seenShifts') || '[]'));
+  let cashKey = null, essentialKey = null;
+
+  function h(tag, attrs = {}, ...kids) {
+    const n = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (k === 'class') n.className = v; else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+      else if (v !== false && v != null) n.setAttribute(k, v === true ? '' : v);
+    }
+    for (const c of kids.flat()) if (c != null) n.append(c instanceof Node ? c : document.createTextNode(c));
+    return n;
+  }
+
+  async function api(path, opts = {}) {
+    const res = await fetch(path, { ...opts, headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', ...(opts.headers || {}) } });
+    if (res.status === 401) { localStorage.removeItem(TOKEN); token = null; showSignin('This link no longer works. Ask your manager for a new one.'); throw new Error('signed out'); }
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok && res.status !== 422) throw new Error(body.message || 'Something went wrong. Try again.');
+    if (res.status === 422 && body.message) throw new Error(body.message);
+    return body;
+  }
+
+  function showSignin(msg) {
+    $('app').hidden = true; $('signin').hidden = false;
+    $('signinError').hidden = !msg; $('signinError').textContent = msg || '';
+  }
+  $('signinBtn').addEventListener('click', async () => {
+    token = $('tokenInput').value.trim();
+    try { await load(); localStorage.setItem(TOKEN, token); } catch { showSignin('That code didn’t work.'); }
+  });
+
+  // ---------- tabs ----------
+  function showTab(name) {
+    for (const t of ['today', 'cash', 'shifts', 'history']) $('tab-' + t).hidden = t !== name;
+    document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.dataset.tab === name));
+    if (name === 'shifts') { loadShifts(true); }
+    if (name === 'history') loadHistory();
+    if (name === 'cash') renderCash();
+  }
+  window.addEventListener('hashchange', () => showTab(location.hash.slice(1) || 'today'));
+
+  // ---------- load ----------
+  async function load() {
+    me = await api('/api/worker/me');
+    $('signin').hidden = true; $('app').hidden = false;
+    $('hello').textContent = 'Hi ' + me.name.split(' ')[0];
+    $('emp').textContent = me.employer;
+    renderToday();
+    // Don't redraw the cash-out form while someone may be typing; just refresh its figures
+    document.querySelectorAll('[data-available]').forEach(n => n.textContent = n.dataset.available + R(me.balance.available));
+    loadShifts(false);
+  }
+
+  function renderToday() {
+    clearInterval(tick);
+    const b = me.balance;
+    const status = h('div', { class: 'card' });
+    if (me.clockedInSince) {
+      const site = me.sites.find(s => s.id === me.clockedInSiteId);
+      const meter = h('div', { class: 'big' }, R(0));
+      const update = () => {
+        const hours = (Date.now() - new Date(me.clockedInSince)) / 3600000;
+        meter.textContent = R(hours * me.netRatePerHour);
+      };
+      update(); tick = setInterval(update, 1000);
+      status.append(
+        h('div', { class: 'label' }, h('span', { class: 'status-dot' }), 'On shift at ' + (site ? site.name : 'site') + ' since ' + time(me.clockedInSince)),
+        meter,
+        h('div', { class: 'muted small' }, me.onOpenShift ? 'Open shift: paid in full, with the bonus, when you clock out.' : 'Earned this shift after tax, so far. Confirmed when you clock out.'),
+        h('div', { style: 'margin-top:14px' }, h('button', { class: 'danger', onclick: () => startClock('out') }, 'Clock out')));
+    } else {
+      status.append(h('div', { class: 'label' }, 'You’re not clocked in'),
+        h('div', { style: 'margin-top:12px' }, h('button', { onclick: () => startClock('in') }, 'Clock in')));
+    }
+    const money = h('div', { class: 'card' },
+      h('div', { class: 'label' }, 'You can take now'),
+      h('div', { class: 'big' }, R(b.available)),
+      h('div', { style: 'margin-top:10px' },
+        h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Earned this month, after tax'), h('b', {}, R(b.earnedNet))),
+        +b.paidInstantly ? h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Paid out in full already'), h('b', {}, R(b.paidInstantly))) : null,
+        h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Taken early'), h('b', {}, R(b.alreadyTaken))),
+        h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Still coming on payday'), h('b', {}, R(b.owedAtPayday)))),
+      h('div', { style: 'margin-top:12px' }, h('button', { class: 'secondary', onclick: () => location.hash = 'cash' }, 'Cash out')));
+    $('tab-today').replaceChildren(status, money);
+  }
+
+  // ---------- clock in / out ----------
+  let stream = null;
+  function closeSheet() { if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; $('sheet').hidden = true; }
+  function sheet(...kids) { $('panel').replaceChildren(...kids); $('sheet').hidden = false; }
+
+  function nearest(pos) {
+    const d = s => { const dy = (s.lat - pos.lat) * 111000, dx = (s.lng - pos.lng) * 111000 * Math.cos(pos.lat * Math.PI / 180); return Math.hypot(dx, dy); };
+    return [...me.sites].sort((a, b) => d(a) - d(b))[0];
+  }
+
+  async function startClock(kind) {
+    const title = kind === 'in' ? 'Clock in' : 'Clock out';
+    let demoAtSite = me.demoMode && localStorage.getItem('mvuzo.demoAtSite') === '1';
+    const demo = me.demoMode ? h('label', { class: 'check' },
+      h('input', { type: 'checkbox', checked: demoAtSite, onchange: e => { demoAtSite = e.target.checked; localStorage.setItem('mvuzo.demoAtSite', demoAtSite ? '1' : '0'); } }),
+      'Demo only: pretend I’m at the site') : null;
+    sheet(h('h2', {}, title), h('p', { class: 'muted' }, 'We check that you’re at the site, then take a quick selfie.'), demo,
+      h('div', { class: 'stack' }, h('button', { onclick: () => locate() }, 'Check my location'), h('button', { class: 'secondary', onclick: closeSheet }, 'Cancel')));
+
+    async function locate() {
+      let pos;
+      if (demoAtSite) {
+        const s = me.sites.find(x => x.id === me.clockedInSiteId) || me.sites[0];
+        pos = { lat: s.lat + 0.0002, lng: s.lng, accuracy: 8 };
+      } else {
+        sheet(h('h2', {}, title), h('p', { class: 'muted' }, 'Finding your location…'));
+        try {
+          const p = await new Promise((ok, no) => navigator.geolocation.getCurrentPosition(ok, no, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 }));
+          pos = { lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy };
+        } catch (e) {
+          return sheet(h('h2', {}, title), h('div', { class: 'note' }, e.code === 1 ? 'Allow location for Mvuzo in your browser settings, then try again.' : 'Couldn’t find your location. Move into the open and try again.'),
+            h('button', { class: 'secondary', onclick: closeSheet }, 'Close'));
+        }
+      }
+      const site = kind === 'out' ? me.sites.find(s => s.id === me.clockedInSiteId) : nearest(pos);
+      camera(pos, site);
+    }
+
+    async function camera(pos, site) {
+      const video = h('video', { autoplay: true, playsinline: true, muted: true });
+      const snapBtn = h('button', { onclick: () => snap() }, 'Take selfie');
+      const file = h('input', { type: 'file', accept: 'image/*', capture: 'user', hidden: true, onchange: e => readFile(e.target.files[0]) });
+      const placeholder = me.demoMode ? h('button', { class: 'secondary', onclick: () => send(placeholderPhoto()) }, 'Demo only: use a placeholder photo') : null;
+      sheet(h('h2', {}, title + ' at ' + site.name), h('p', { class: 'muted small' }, 'Location found (±' + Math.round(pos.accuracy) + 'm). Now a selfie.'),
+        video, file, h('div', { class: 'stack' }, snapBtn, placeholder,
+          h('button', { class: 'secondary', onclick: closeSheet }, 'Cancel')));
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 720 } }, audio: false });
+        video.srcObject = stream;
+      } catch {
+        video.replaceWith(h('div', { class: 'note' }, 'Camera not available here. Use your phone’s camera instead.'));
+        snapBtn.textContent = 'Open camera';
+      }
+
+      function snap() {
+        if (!stream) return file.click();
+        const c = document.createElement('canvas'); const w = 480;
+        c.width = w; c.height = Math.round(w * video.videoHeight / video.videoWidth) || 640;
+        c.getContext('2d').drawImage(video, 0, 0, c.width, c.height);
+        send(c.toDataURL('image/jpeg', 0.82));
+      }
+      function readFile(f) {
+        if (!f) return;
+        const img = new Image();
+        img.onload = () => { const c = document.createElement('canvas'); const w = 480; c.width = w; c.height = Math.round(w * img.height / img.width);
+          c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); send(c.toDataURL('image/jpeg', 0.82)); };
+        img.src = URL.createObjectURL(f);
+      }
+      async function send(dataUrl) {
+        if (stream) stream.getTracks().forEach(t => t.stop()); stream = null;
+        sheet(h('h2', {}, title), h('img', { class: 'preview', src: dataUrl, alt: 'Your selfie' }), h('p', { class: 'muted' }, 'Checking…'));
+        try {
+          const r = await fetch('/api/worker/clock-' + kind, { method: 'POST', headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ siteId: site.id, lat: pos.lat, lng: pos.lng, accuracyM: pos.accuracy, selfie: dataUrl }) });
+          const body = await r.json();
+          if (r.ok && body.accepted) {
+            const lines = [h('div', { class: 'ok' }, kind === 'in' ? 'You’re clocked in at ' + site.name + '.' : 'Clocked out. This shift earned you ' + R(body.pay.net) + ' after tax.')];
+            if (body.openShiftId && kind === 'in') lines.push(h('p', { class: 'muted' }, 'This is the open shift you claimed. It’s paid in full when you clock out.'));
+            if (body.instantPayoutId) lines.push(h('p', {}, R(+body.pay.net + (body.bonus ? +body.bonus.net : 0)) + ' is on its way to your bank now' + (body.bonus ? ', including your ' + R(body.bonus.net) + ' bonus.' : '.')));
+            sheet(h('h2', {}, title), ...lines, h('button', { onclick: () => { closeSheet(); load(); } }, 'Done'));
+          } else {
+            sheet(h('h2', {}, title), h('div', { class: 'note' }, body.reason || body.message || 'That didn’t work.'),
+              h('div', { class: 'stack' }, h('button', { onclick: () => startClock(kind) }, 'Try again'), h('button', { class: 'secondary', onclick: closeSheet }, 'Close')));
+          }
+        } catch {
+          sheet(h('h2', {}, title), h('div', { class: 'note' }, 'No connection. Nothing was saved. Try again.'), h('button', { onclick: () => startClock(kind) }, 'Try again'));
+        }
+      }
+    }
+  }
+
+  function placeholderPhoto() {
+    const c = document.createElement('canvas'); c.width = 480; c.height = 640; const g = c.getContext('2d');
+    g.fillStyle = 'hsl(' + Math.floor(Math.random() * 360) + ' 25% 70%)'; g.fillRect(0, 0, 480, 640);
+    g.fillStyle = '#fff'; g.font = '600 120px sans-serif'; g.textAlign = 'center';
+    g.fillText(me.name.split(' ').map(p => p[0]).join(''), 240, 360);
+    g.font = '20px sans-serif'; g.fillText(new Date().toISOString(), 240, 600);
+    return c.toDataURL('image/jpeg', 0.9);
+  }
+
+  // ---------- cash out ----------
+  let essentialsCatalogue = null;
+  async function renderCash() {
+    if (!me) return;
+    const b = me.balance, fee = +b.fee;
+    const maxNow = () => Math.max(0, Math.floor((+me.balance.available - fee) * 100) / 100);
+    const max = maxNow();
+    const amount = h('input', { class: 'amount', inputmode: 'decimal', placeholder: '0.00', 'aria-label': 'Amount in rand' });
+    const summary = h('div', { class: 'muted small' });
+    const msg = h('div');
+    const send = h('button', { onclick: doSend }, 'Send to my bank');
+    const refresh = () => {
+      const v = +amount.value || 0, max = maxNow();
+      summary.textContent = v ? 'Fee ' + R(fee) + '. ' + R(v) + ' goes to your ' + me.bank + ' account.' : 'You can take up to ' + R(max) + ' (fee ' + R(fee) + ').';
+      send.disabled = !(v >= +b.minPayout && v <= max);
+    };
+    amount.addEventListener('input', () => { cashKey = null; refresh(); });
+    const chips = [100, 200, 500].filter(v => v <= max).map(v => h('button', { class: 'chip', onclick: () => { amount.value = v; cashKey = null; refresh(); } }, 'R' + v));
+    if (max >= +b.minPayout) chips.push(h('button', { class: 'chip', onclick: () => { amount.value = maxNow().toFixed(2); cashKey = null; refresh(); } }, 'Max'));
+    refresh();
+
+    async function doSend() {
+      cashKey = cashKey || uuid(); // the same key on a retry, so a dropped connection can't pay twice
+      send.disabled = true;
+      try {
+        const p = await api('/api/worker/payouts', { method: 'POST', headers: { 'Idempotency-Key': cashKey }, body: JSON.stringify({ amount: +amount.value }) });
+        cashKey = null; amount.value = '';
+        msg.replaceChildren(h('div', { class: 'ok' }, R(p.amount) + ' is on its way.'));
+        watch(p.id, msg); await load(); refresh();
+      } catch (e) { msg.replaceChildren(h('div', { class: 'note' }, e.message)); send.disabled = false; }
+    }
+
+    const cash = h('div', { class: 'card' }, h('h3', {}, 'Send money to my bank'),
+      h('div', { class: 'label', 'data-available': 'Available now: ' }, 'Available now: ' + R(b.available)), amount, h('div', {}, ...chips), summary,
+      h('div', { style: 'margin-top:12px' }, send), msg);
+
+    essentialsCatalogue = essentialsCatalogue || await api('/api/worker/essentials');
+    $('tab-cash').replaceChildren(cash, essentialsCard(b));
+  }
+
+  function essentialsCard(b) {
+    let type = 'AIRTIME', network = 'MTN';
+    const box = h('div', { class: 'card' });
+    const render = () => {
+      const p = essentialsCatalogue.find(x => x.type === type);
+      const chips = essentialsCatalogue.map(x => h('button', { class: 'chip' + (x.type === type ? ' on' : ''), onclick: () => { type = x.type; essentialKey = null; render(); } }, x.label));
+      const nets = p.networks.length ? h('select', { 'aria-label': 'Network', onchange: e => network = e.target.value }, ...p.networks.map(n => h('option', { selected: n === network }, n))) : null;
+      const recipient = p.recipientLabel ? h('input', { inputmode: 'numeric', placeholder: p.recipientLabel, 'aria-label': p.recipientLabel }) : null;
+      const amount = h('input', { inputmode: 'decimal', placeholder: 'Amount (R' + p.min + '–R' + p.max + ')', 'aria-label': 'Amount' });
+      const out = h('div');
+      const buy = h('button', { onclick: async () => {
+        essentialKey = essentialKey || uuid(); buy.disabled = true;
+        try {
+          const r = await api('/api/worker/essentials', { method: 'POST', headers: { 'Idempotency-Key': essentialKey },
+            body: JSON.stringify({ type, network: p.networks.length ? network : null, recipient: recipient ? recipient.value : null, amount: +amount.value }) });
+          essentialKey = null;
+          out.replaceChildren(h('div', { class: 'ok' }, r.product + ' ' + R(r.amount) + ' bought. No fee.'),
+            h('div', { class: 'code', 'aria-label': 'Voucher code' }, r.voucherCode),
+            h('div', { class: 'muted small', style: 'text-align:center' }, 'Demo code. It doesn’t work anywhere.'));
+          await load();
+        } catch (e) { out.replaceChildren(h('div', { class: 'note' }, e.message)); }
+        buy.disabled = false;
+      } }, 'Buy with no fee');
+      box.replaceChildren(...[h('h3', {}, 'Buy essentials, no fee'), h('div', { class: 'label', style: 'margin-bottom:8px', 'data-available': 'Paid from what you can take now: ' }, 'Paid from what you can take now: ' + R(b.available)),
+        h('div', {}, ...chips), nets, recipient, amount, buy, out].filter(Boolean));
+    };
+    render();
+    return box;
+  }
+
+  async function watch(id, msg) {
+    for (let i = 0; i < 20; i++) {
+      await new Promise(r => setTimeout(r, 1500));
+      const list = await api('/api/worker/payouts');
+      const p = list.find(x => x.id === id);
+      if (p && p.status !== 'PENDING') {
+        msg.replaceChildren(p.status === 'SETTLED' ? h('div', { class: 'ok' }, R(p.amount) + ' has arrived in your ' + me.bank + ' account.')
+          : h('div', { class: 'note' }, 'Your bank turned it down (' + (p.failureReason || 'no reason given') + '). The money is back in your balance.'));
+        load(); return;
+      }
+    }
+  }
+
+  // ---------- shifts ----------
+  async function loadShifts(viewing) {
+    const shifts = await api('/api/worker/open-shifts');
+    const fresh = shifts.filter(s => s.status === 'OPEN' && !seenShifts.has(s.id));
+    $('shiftBadge').hidden = !fresh.length || viewing;
+    if (fresh.length && !viewing && 'Notification' in window && Notification.permission === 'granted') {
+      const s = fresh[0];
+      new Notification('Open shift at ' + s.siteName, { body: day(s.startsAt) + ' ' + time(s.startsAt) + '–' + time(s.endsAt) + (+s.bonus ? ' · ' + R(s.bonus) + ' bonus' : ''), icon: '/app/icon.svg', tag: s.id });
+    }
+    if (viewing) { shifts.forEach(s => seenShifts.add(s.id)); localStorage.setItem('mvuzo.seenShifts', JSON.stringify([...seenShifts].slice(-200))); }
+    else { fresh.forEach(s => seenShifts.add(s.id)); }
+
+    const mine = shifts.filter(s => s.status === 'CLAIMED');
+    const open = shifts.filter(s => s.status === 'OPEN' && !s.expired);
+    const item = s => h('div', { class: 'list-item' },
+      h('div', { class: 'top' }, h('b', {}, day(s.startsAt) + ', ' + time(s.startsAt) + '–' + time(s.endsAt)), +s.bonus ? h('span', { class: 'bonus' }, '+' + R(s.bonus)) : null),
+      h('div', { class: 'muted small' }, s.siteName + (s.note ? ' · ' + s.note : '')),
+      s.status === 'OPEN' ? h('div', { style: 'margin-top:10px' }, h('button', { onclick: async e => {
+        e.target.disabled = true;
+        try { await api('/api/worker/open-shifts/' + s.id + '/claim', { method: 'POST' }); loadShifts(true); }
+        catch (err) { e.target.replaceWith(h('div', { class: 'note' }, err.message)); }
+      } }, 'Take this shift')) : h('div', { class: 'small', style: 'margin-top:6px;color:var(--accent)' }, 'Yours. Clock in from ' + time(new Date(new Date(s.startsAt) - 30 * 60000).toISOString()) + '. Paid in full when you clock out.'));
+    const alerts = 'Notification' in window && Notification.permission === 'default'
+      ? h('button', { class: 'secondary', style: 'margin-bottom:14px', onclick: async () => { await Notification.requestPermission(); loadShifts(true); } }, 'Tell me about new shifts') : null;
+    if (viewing) $('tab-shifts').replaceChildren(alerts || '',
+      mine.length ? h('div', { class: 'card' }, h('h3', {}, 'Your shifts'), ...mine.map(item)) : '',
+      h('div', { class: 'card' }, h('h3', {}, 'Open shifts'), ...(open.length ? open.map(item) : [h('div', { class: 'muted' }, 'No open shifts right now. We’ll show new ones here.')])));
+  }
+
+  // ---------- history ----------
+  async function loadHistory() {
+    const list = await api('/api/worker/payouts');
+    const kind = { ADVANCE: 'Early pay', BOUNTY: 'Open shift, paid in full', ESSENTIAL: 'Bought', MILESTONE: 'Project milestone' };
+    const status = { SETTLED: 'Paid', PENDING: 'Sending…', FAILED: 'Failed, money returned' };
+    $('tab-history').replaceChildren(h('div', { class: 'card' }, h('h3', {}, 'Money you’ve had'),
+      ...(list.length ? list.map(p => h('div', { class: 'list-item' },
+        h('div', { class: 'top' }, h('span', {}, p.kind === 'ESSENTIAL' ? p.product : kind[p.kind]), h('b', { class: 'num' }, R(p.amount))),
+        h('div', { class: 'small' }, h('span', { class: 'muted' }, day(p.createdAt) + ' ' + time(p.createdAt) + ' · '), h('span', { class: p.status }, status[p.status]),
+          +p.fee ? h('span', { class: 'muted' }, ' · fee ' + R(p.fee)) : null),
+        p.voucherCode ? h('div', { class: 'muted small num' }, 'Code ' + p.voucherCode) : null))
+        : [h('div', { class: 'muted' }, 'Nothing yet.')])));
+  }
+
+  // ---------- start ----------
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/app/sw.js').catch(() => {});
+  if (!token) showSignin();
+  else load().then(() => showTab(location.hash.slice(1) || 'today')).catch(() => {});
+  setInterval(() => { if (token && $('sheet').hidden) load().catch(() => {}); }, 20000);
+})();
+</script>
+</body>
+</html>

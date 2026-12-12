@@ -92,6 +92,7 @@ public class EmployerController {
             row.put("id", w.id());
             row.put("name", w.fullName());
             row.put("hourlyRate", w.hourlyRate());
+            row.put("active", w.active());
             row.put("hours", BigDecimal.valueOf(minutes == null ? 0 : minutes).divide(BigDecimal.valueOf(60), 1,
                     java.math.RoundingMode.HALF_UP));
             row.put("balance", b);
