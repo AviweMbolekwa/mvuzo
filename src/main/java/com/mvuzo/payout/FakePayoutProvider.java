@@ -27,7 +27,9 @@ public class FakePayoutProvider implements PayoutProvider {
 
     private final MvuzoProperties props;
     private final ObjectMapper json;
+    // Used to send the pretend bank's message back to our own webhook address
     private final RestClient http = RestClient.create();
+    // A timer that runs a job after a delay, in the background
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
 
     public FakePayoutProvider(MvuzoProperties props, ObjectMapper json) {
@@ -37,14 +39,18 @@ public class FakePayoutProvider implements PayoutProvider {
 
     @Override
     public String send(Instruction instruction) {
+        // Make up a reference number, like a real bank would give us
         String ref = "fake_" + UUID.randomUUID().toString().replace("-", "").substring(0, 20);
+        // In normal use, answer by ourselves after a short delay (tests switch this off)
         if (props.fakeProvider().autoSettle()) {
+            // Accounts ending in 0000 pretend to be closed, so the payment fails
             boolean fail = "0000".equals(instruction.accountLast4());
             scheduler.schedule(() -> callWebhook(ref, fail), props.fakeProvider().delayMs(), TimeUnit.MILLISECONDS);
         }
         return ref;
     }
 
+    // The message the bank sends back: which payment, and whether it went through
     public static Map<String, String> event(String providerRef, boolean fail) {
         Map<String, String> body = new LinkedHashMap<>();
         body.put("providerRef", providerRef);
@@ -53,9 +59,12 @@ public class FakePayoutProvider implements PayoutProvider {
         return body;
     }
 
+    // Send that message to our webhook, signed with the shared secret like a real bank would
     private void callWebhook(String ref, boolean fail) {
         try {
+            // Write the message as JSON text
             String body = json.writeValueAsString(event(ref, fail));
+            // POST it to /webhooks/payouts with the signature in a header
             http.post().uri(props.publicBaseUrl() + "/webhooks/payouts")
                     .contentType(MediaType.APPLICATION_JSON)
                     .header("X-Mvuzo-Signature", WebhookSignature.sign(props.webhookSecret(), body))
@@ -63,10 +72,12 @@ public class FakePayoutProvider implements PayoutProvider {
                     .retrieve()
                     .toBodilessEntity();
         } catch (JsonProcessingException | RuntimeException e) {
+            // Couldn't deliver it: note it in the log (the payout stays "sending")
             log.warn("Fake provider could not deliver webhook for {}: {}", ref, e.getMessage());
         }
     }
 
+    // When the app shuts down, stop the background timer
     @PreDestroy
     void stop() {
         scheduler.shutdownNow();

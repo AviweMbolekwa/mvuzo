@@ -37,11 +37,14 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class DemoCompany {
     private static final Logger log = LoggerFactory.getLogger(DemoCompany.class);
+    // The made-up building site's GPS point (Bellville, Cape Town)
     private static final double SITE_LAT = -33.9022;
     private static final double SITE_LNG = 18.6290;
 
+    // One made-up worker: name, job, hourly rate, date of birth, bank and last 4 account digits
     private record Person(String name, String occupation, String rate, LocalDate dob, String bank, String last4) {}
 
+    // The five demo workers. Johan's account ends in 0000, so the pretend bank fails his payouts.
     private static final List<Person> PEOPLE = List.of(
             new Person("Thandiwe Nkosi", "General worker", "38.00", LocalDate.of(1994, 5, 12), "Capitec", "4821"),
             new Person("Sipho Dlamini", "Bricklayer", "42.00", LocalDate.of(1989, 9, 3), "FNB", "1937"),
@@ -57,11 +60,15 @@ public class DemoCompany {
     private final ProjectService projects;
     private final PayrollService payroll;
     private final CorrectionService corrections;
+    // Random numbers make each demo a little different (times, GPS positions, days off)
     private final Random random = new Random();
+    // Lets us save many shifts in one transaction
     private final TransactionTemplate history;
 
+    // A worker's name and their app token
     public record Login(String name, String token) {}
 
+    // What was built: the company, its sign-in key, the workers' logins and how many shifts
     public record Built(UUID employerId, String employerKey, List<Login> workers, int shifts) {}
 
     public DemoCompany(Directory directory, ClockService clockService, PayoutService payouts, Clock clock,
@@ -78,13 +85,17 @@ public class DemoCompany {
         this.projects = projects;
     }
 
+    // Build the whole demo company
     public Built build(String companyName) {
+        // The company: workers may take 50% of earned pay early, R10 fee per payout, R50 minimum
         var employer = directory.createEmployer(companyName, new BigDecimal("0.5000"),
                 new BigDecimal("10.00"), new BigDecimal("50.00"));
+        // Its address and one work site with a 150 m circle
         UUID emp = employer.value().id();
         directory.updateAddress(emp, "4 Demo Road, Bellville, 7530 (made-up address)");
         Directory.Site site = directory.createSite(emp, "Bellville yard", SITE_LAT, SITE_LNG, 150);
 
+        // Add the five workers (176 usual hours a month) and keep their app tokens
         List<Login> logins = new ArrayList<>();
         List<UUID> workers = new ArrayList<>();
         for (Person p : PEOPLE) {
@@ -94,6 +105,7 @@ public class DemoCompany {
             logins.add(new Login(p.name(), created.secret()));
         }
 
+        // Start the history on the 1st of last month
         Instant now = clock.instant();
         LocalDate today = LocalDate.ofInstant(now, Times.SA);
         LocalDate day = Times.period(now).minusMonths(1).atDay(1);
@@ -102,12 +114,17 @@ public class DemoCompany {
         LocalDate firstDay = day;
         Integer shifts = history.execute(tx -> {
             int n = 0;
+            // Every day up to yesterday...
             for (LocalDate d = firstDay; d.isBefore(today); d = d.plusDays(1)) {
+                // ...skipping weekends...
                 if (d.getDayOfWeek() == DayOfWeek.SATURDAY || d.getDayOfWeek() == DayOfWeek.SUNDAY) continue;
+                // ...each worker...
                 for (int i = 0; i < workers.size(); i++) {
                     if (random.nextInt(14) == 0) continue; // the odd day off
+                    // ...clocks in around 07:00 (a few minutes either way) and out around 16:00
                     Instant in = at(d, LocalTime.of(7, 0).plusMinutes(random.nextInt(12) - 4));
                     Instant out = at(d, LocalTime.of(16, 0).plusMinutes(random.nextInt(25) - 5));
+                    // Through the real clock-in and clock-out rules; count the shifts that were accepted
                     if (clockService.clockIn(workers.get(i), request(site.id()), in).accepted()
                             && clockService.clockOut(workers.get(i), request(site.id()), out).accepted()) {
                         n++;
@@ -123,6 +140,7 @@ public class DemoCompany {
         payroll.approve(emp, lastMonth);
 
         // Johan says he worked last Saturday but his phone didn't record it; the manager hasn't decided yet
+        // Find the most recent Saturday before today
         LocalDate saturday = today.minusDays(1);
         while (saturday.getDayOfWeek() != DayOfWeek.SATURDAY) saturday = saturday.minusDays(1);
         try {
@@ -133,6 +151,7 @@ public class DemoCompany {
         }
 
         // A clock-in attempt from 2.4 km away, which the geofence rejects
+        // This morning's start: 07:02, or 45 minutes ago if it's still early
         Instant startToday = earlierOf(at(today, LocalTime.of(7, 2)), now.minus(Duration.ofMinutes(45)));
         clockService.clockIn(workers.get(1), new ClockRequest(site.id(), -33.8840, 18.6420, 12.0, selfie()),
                 startToday.minus(Duration.ofMinutes(9)));
@@ -141,11 +160,13 @@ public class DemoCompany {
             clockService.clockIn(workers.get(i), request(site.id()), startToday.plus(Duration.ofMinutes(i)));
         }
 
+        // Three early payouts
         requestPayout(workers.get(0), "300.00");
         requestPayout(workers.get(3), "200.00"); // account 0000: the fake bank fails it and it is reversed
         requestPayout(workers.get(2), "250.00");
 
         // An urgent shift nobody has taken yet, and one Lerato has already claimed
+        // Tomorrow's date, for the open shifts
         LocalDate tomorrow = today.plusDays(1);
         openShifts.post(emp, site.id(), at(tomorrow, LocalTime.of(7, 0)), at(tomorrow, LocalTime.of(16, 0)),
                 new BigDecimal("250.00"), "Cover for a sick day");
@@ -168,10 +189,12 @@ public class DemoCompany {
             log.info("Skipped the demo airtime: {}", e.getMessage());
         }
 
+        // Note how long it took, and hand back the sign-in details
         log.info("Built demo company in {} ms ({} shifts)", (System.nanoTime() - started) / 1_000_000, shifts);
         return new Built(emp, employer.secret(), logins, shifts);
     }
 
+    // Ask for early pay and send it to the pretend bank (skipped if the worker hasn't earned enough)
     private void requestPayout(UUID workerId, String amount) {
         try {
             var result = payouts.request(workerId, new BigDecimal(amount), "seed-" + UUID.randomUUID());
@@ -181,6 +204,7 @@ public class DemoCompany {
         }
     }
 
+    // A clock-in from somewhere inside the site's circle, with a good GPS reading and a fresh photo
     private ClockRequest request(UUID siteId) {
         double north = (random.nextDouble() - 0.5) * 0.0010; // up to about 55 m either way
         double east = (random.nextDouble() - 0.5) * 0.0010;
@@ -189,6 +213,7 @@ public class DemoCompany {
 
     /** A unique placeholder "photo": a JPEG header followed by random bytes. */
     private String selfie() {
+        // 2 KB of random bytes, starting with the 3 bytes every JPEG starts with
         byte[] bytes = new byte[2048];
         random.nextBytes(bytes);
         bytes[0] = (byte) 0xFF;
@@ -197,10 +222,12 @@ public class DemoCompany {
         return Base64.getEncoder().encodeToString(bytes);
     }
 
+    // A date and a time of day in South Africa, as a moment in time
     private static Instant at(LocalDate day, LocalTime time) {
         return day.atTime(time).atZone(Times.SA).toInstant();
     }
 
+    // Whichever of the two moments comes first
     private static Instant earlierOf(Instant a, Instant b) {
         return a.isBefore(b) ? a : b;
     }

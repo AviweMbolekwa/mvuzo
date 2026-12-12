@@ -107,53 +107,74 @@
 <div id="sheet" class="sheet" hidden><div class="panel" id="panel"></div></div>
 
 <script>
+// Everything sits inside a function that runs straight away, so its names don't clash with anything else
 (() => {
+  // A short way to find an element by its id: $('hello')
   const $ = id => document.getElementById(id);
+  // Where the worker's sign-in token is saved on the phone
   const TOKEN = 'mvuzo.workerToken';
+  // Show money the South African way: R1 234,50
   const fmt = new Intl.NumberFormat('en-ZA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const R = v => 'R' + fmt.format(Number(v || 0));
+  // Show times in South African time, as 07:00, and dates as "Mon 7 Dec"
   const tz = { timeZone: 'Africa/Johannesburg' };
   const time = iso => new Date(iso).toLocaleTimeString('en-ZA', { hour: '2-digit', minute: '2-digit', ...tz });
   const day = iso => new Date(iso).toLocaleDateString('en-ZA', { weekday: 'short', day: 'numeric', month: 'short', ...tz });
+  // A random id for each payment request (older phones without randomUUID get a home-made one)
   const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random().toString(16).slice(2));
 
   // Token from an invite link (#t=...) is saved, then removed from the address bar
   const fromLink = new URLSearchParams(location.hash.slice(1)).get('t');
   if (fromLink) { localStorage.setItem(TOKEN, fromLink); history.replaceState(null, '', '/app/'); }
+  // The token, if this phone has one saved
   let token = localStorage.getItem(TOKEN);
+  // me = the worker's details and balance; fixes = their time fixes; tick = the live shift timer;
+  // seenShifts = open shifts already shown, so we only alert about new ones
   let me = null, fixes = [], tick = null, seenShifts = new Set(JSON.parse(localStorage.getItem('mvuzo.seenShifts') || '[]'));
+  // The ids of payment requests still being tried
   let cashKey = null, essentialKey = null;
 
+  // A small helper that builds a piece of the page:
+  // h('button', { onclick: go }, 'Send') makes a Send button that runs go() when tapped
   function h(tag, attrs = {}, ...kids) {
     const n = document.createElement(tag);
+    // class sets the style, on... attaches a tap or change handler, anything else is set as an attribute
     for (const [k, v] of Object.entries(attrs)) {
       if (k === 'class') n.className = v; else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
       else if (v !== false && v != null) n.setAttribute(k, v === true ? '' : v);
     }
+    // Add the children; plain text becomes a text node, and null is skipped
     for (const c of kids.flat()) if (c != null) n.append(c instanceof Node ? c : document.createTextNode(c));
     return n;
   }
 
+  // Call the server with the worker's token and return its answer
   async function api(path, opts = {}) {
     const res = await fetch(path, { ...opts, headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', ...(opts.headers || {}) } });
+    // 401 = the token no longer works: forget it and show the sign-in screen
     if (res.status === 401) { localStorage.removeItem(TOKEN); token = null; showSignin('This link no longer works. Ask your manager for a new one.'); throw new Error('signed out'); }
+    // Read the answer; if it's an error, raise it with the server's plain message
     const body = await res.json().catch(() => ({}));
     if (!res.ok && res.status !== 422) throw new Error(body.message || 'Something went wrong. Try again.');
     if (res.status === 422 && body.message) throw new Error(body.message);
     return body;
   }
 
+  // Show the sign-in screen, with an error message if there is one
   function showSignin(msg) {
+    // Show the "back to the demo" link only when this is the public demo
     fetch('/api/demo').then(r => r.json()).then(d => { $('demoBack').hidden = !d.enabled; }).catch(() => {});
     $('app').hidden = true; $('signin').hidden = false;
     $('signinError').hidden = !msg; $('signinError').textContent = msg || '';
   }
+  // Signing in with a code typed by hand: keep it only if it works
   $('signinBtn').addEventListener('click', async () => {
     token = $('tokenInput').value.trim();
     try { await load(); localStorage.setItem(TOKEN, token); } catch { showSignin('That code didn’t work.'); }
   });
 
   // ---------- tabs ----------
+  // Show one tab, hide the others, and load what that tab needs
   function showTab(name) {
     for (const t of ['today', 'cash', 'shifts', 'history']) $('tab-' + t).hidden = t !== name;
     document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.dataset.tab === name));
@@ -161,27 +182,35 @@
     if (name === 'history') loadHistory();
     if (name === 'cash') renderCash();
   }
+  // The tab is in the address (#cash, #shifts...), so the phone's Back button works
   window.addEventListener('hashchange', () => showTab(location.hash.slice(1) || 'today'));
 
   // ---------- load ----------
+  // Load the worker's details and time fixes, then fill in the screen
   async function load() {
     [me, fixes] = await Promise.all([api('/api/worker/me'), api('/api/worker/corrections')]);
     $('signin').hidden = true; $('app').hidden = false;
+    // Greet them by first name
     $('hello').textContent = 'Hi ' + me.name.split(' ')[0];
     $('emp').textContent = me.employer;
     renderToday();
     // Don't redraw the cash-out form while someone may be typing; just refresh its figures
     document.querySelectorAll('[data-available]').forEach(n => n.textContent = n.dataset.available + R(me.balance.available));
+    // Check quietly for new open shifts
     loadShifts(false);
   }
 
+  // Draw the Today tab: am I on shift, and how much can I take now
   function renderToday() {
+    // Stop the old shift timer before drawing a new one
     clearInterval(tick);
     const b = me.balance;
     const status = h('div', { class: 'card' });
+    // On shift: show where, since when, and pay earned so far (updated every second)
     if (me.clockedInSince) {
       const site = me.sites.find(s => s.id === me.clockedInSiteId);
       const meter = h('div', { class: 'big' }, R(0));
+      // Hours since clock-in x pay per hour after tax
       const update = () => {
         const hours = (Date.now() - new Date(me.clockedInSince)) / 3600000;
         meter.textContent = R(hours * me.netRatePerHour);
@@ -192,15 +221,18 @@
         meter,
         h('div', { class: 'muted small' }, me.onOpenShift ? 'Open shift: paid in full, with the bonus, when you clock out.' : 'Earned this shift after tax, so far. Confirmed when you clock out.'),
         h('div', { style: 'margin-top:14px' }, h('button', { class: 'danger', onclick: () => startClock('out') }, 'Clock out')));
+      // Already asked the manager to fix a forgotten clock-out? Show that instead of the link.
       const asked = fixes.find(f => f.status === 'PENDING' && f.kind === 'FORGOT_OUT' && +new Date(f.startedAt) === +new Date(me.clockedInSince));
       status.append(asked
         ? h('div', { class: 'pending' }, 'Waiting for your manager to confirm you left at ' + time(asked.endedAt) + ' on ' + day(asked.endedAt) + '.')
         : h('button', { class: 'linkbtn', onclick: forgotSheet }, 'Forgot to clock out?'));
+    // Not on shift: a Clock in button, and a link for shifts the phone couldn't record
     } else {
       status.append(h('div', { class: 'label' }, 'You’re not clocked in'),
         h('div', { style: 'margin-top:12px' }, h('button', { onclick: () => startClock('in') }, 'Clock in')),
         h('button', { class: 'linkbtn', onclick: missedSheet }, 'Worked but couldn’t clock in?'));
     }
+    // The money card: what's available now and how this month adds up
     const money = h('div', { class: 'card' },
       h('div', { class: 'label' }, 'You can take now'),
       h('div', { class: 'big' }, R(b.available)),
@@ -214,52 +246,69 @@
   }
 
   // ---------- clock in / out ----------
+  // The live camera, while it's open
   let stream = null;
+  // Close the pop-up panel and switch the camera off
   function closeSheet() { if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; $('sheet').hidden = true; }
+  // Open the pop-up panel with these contents
   function sheet(...kids) { $('panel').replaceChildren(...kids); $('sheet').hidden = false; }
 
+  // The site closest to where the phone is. One degree is about 111 km;
+  // east-west distances shrink away from the equator, hence the cos().
   function nearest(pos) {
     const d = s => { const dy = (s.lat - pos.lat) * 111000, dx = (s.lng - pos.lng) * 111000 * Math.cos(pos.lat * Math.PI / 180); return Math.hypot(dx, dy); };
     return [...me.sites].sort((a, b) => d(a) - d(b))[0];
   }
 
+  // Clocking in or out takes three steps: location, selfie, send
   async function startClock(kind) {
     const title = kind === 'in' ? 'Clock in' : 'Clock out';
+    // Demo only: a tick box that pretends the phone is at the site (remembered on the phone)
     let demoAtSite = me.demoMode && localStorage.getItem('mvuzo.demoAtSite') === '1';
     const demo = me.demoMode ? h('label', { class: 'check' },
       h('input', { type: 'checkbox', checked: demoAtSite, onchange: e => { demoAtSite = e.target.checked; localStorage.setItem('mvuzo.demoAtSite', demoAtSite ? '1' : '0'); } }),
       'Demo only: pretend I’m at the site') : null;
+    // Step 1: ask to check the location
     sheet(h('h2', {}, title), h('p', { class: 'muted' }, 'We check that you’re at the site, then take a quick selfie.'), demo,
       h('div', { class: 'stack' }, h('button', { onclick: () => locate() }, 'Check my location'), h('button', { class: 'secondary', onclick: closeSheet }, 'Cancel')));
 
+    // Find the phone's location (or the pretend one in the demo)
     async function locate() {
       let pos;
       if (demoAtSite) {
+        // A point about 20 m from the site, with a good accuracy reading
         const s = me.sites.find(x => x.id === me.clockedInSiteId) || me.sites[0];
         pos = { lat: s.lat + 0.0002, lng: s.lng, accuracy: 8 };
       } else {
         sheet(h('h2', {}, title), h('p', { class: 'muted' }, 'Finding your location…'));
         try {
+          // Ask the phone for a fresh, accurate location (wait up to 20 seconds)
           const p = await new Promise((ok, no) => navigator.geolocation.getCurrentPosition(ok, no, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 }));
           pos = { lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy };
         } catch (e) {
+          // Error 1 = the worker said no to location; anything else = no GPS fix
           return sheet(h('h2', {}, title), h('div', { class: 'note' }, e.code === 1 ? 'Allow location for Mvuzo in your browser settings, then try again.' : 'Couldn’t find your location. Move into the open and try again.'),
             h('button', { class: 'secondary', onclick: closeSheet }, 'Close'));
         }
       }
+      // Clocking out happens at the site they clocked in at; clocking in uses the nearest site
       const site = kind === 'out' ? me.sites.find(s => s.id === me.clockedInSiteId) : nearest(pos);
       camera(pos, site);
     }
 
+    // Step 2: the selfie
     async function camera(pos, site) {
       const video = h('video', { autoplay: true, playsinline: true, muted: true });
       const snapBtn = h('button', { onclick: () => snap() }, 'Take selfie');
+      // For phones where the browser can't use the camera: open the phone's own camera app instead
       const file = h('input', { type: 'file', accept: 'image/*', capture: 'user', hidden: true, onchange: e => readFile(e.target.files[0]) });
+      // Demo only: skip the camera
       const placeholder = me.demoMode ? h('button', { class: 'secondary', onclick: () => send(placeholderPhoto()) }, 'Demo only: use a placeholder photo') : null;
       sheet(h('h2', {}, title + ' at ' + site.name), h('p', { class: 'muted small' }, 'Location found (±' + Math.round(pos.accuracy) + 'm). Now a selfie.'),
         video, file, h('div', { class: 'stack' }, snapBtn, placeholder,
           h('button', { class: 'secondary', onclick: closeSheet }, 'Cancel')));
       try {
+        // Turn on the front camera
         stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 720 } }, audio: false });
         video.srcObject = stream;
       } catch {
@@ -267,6 +316,7 @@
         snapBtn.textContent = 'Open camera';
       }
 
+      // Take the photo: draw the video frame onto a 480-pixel-wide canvas and save it as a JPEG
       function snap() {
         if (!stream) return file.click();
         const c = document.createElement('canvas'); const w = 480;
@@ -274,6 +324,7 @@
         c.getContext('2d').drawImage(video, 0, 0, c.width, c.height);
         send(c.toDataURL('image/jpeg', 0.82));
       }
+      // A photo from the phone's camera app, shrunk the same way
       function readFile(f) {
         if (!f) return;
         const img = new Image();
@@ -281,22 +332,27 @@
           c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); send(c.toDataURL('image/jpeg', 0.82)); };
         img.src = URL.createObjectURL(f);
       }
+      // Step 3: send the location and selfie to the server, then show what happened
       async function send(dataUrl) {
         if (stream) stream.getTracks().forEach(t => t.stop()); stream = null;
         sheet(h('h2', {}, title), h('img', { class: 'preview', src: dataUrl, alt: 'Your selfie' }), h('p', { class: 'muted' }, 'Checking…'));
         try {
+          // POST to /api/worker/clock-in or /api/worker/clock-out
           const r = await fetch('/api/worker/clock-' + kind, { method: 'POST', headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
             body: JSON.stringify({ siteId: site.id, lat: pos.lat, lng: pos.lng, accuracyM: pos.accuracy, selfie: dataUrl }) });
           const body = await r.json();
+          // Accepted: confirm it, with the shift's pay on clock-out, and any open-shift payment on its way
           if (r.ok && body.accepted) {
             const lines = [h('div', { class: 'ok' }, kind === 'in' ? 'You’re clocked in at ' + site.name + '.' : 'Clocked out. This shift earned you ' + R(body.pay.net) + ' after tax.')];
             if (body.openShiftId && kind === 'in') lines.push(h('p', { class: 'muted' }, 'This is the open shift you claimed. It’s paid in full when you clock out.'));
             if (body.instantPayoutId) lines.push(h('p', {}, R(+body.pay.net + (body.bonus ? +body.bonus.net : 0)) + ' is on its way to your bank now' + (body.bonus ? ', including your ' + R(body.bonus.net) + ' bonus.' : '.')));
             sheet(h('h2', {}, title), ...lines, h('button', { onclick: () => { closeSheet(); load(); } }, 'Done'));
+          // Refused (too far away, already clocked in...): show why, and offer to try again
           } else {
             sheet(h('h2', {}, title), h('div', { class: 'note' }, body.reason || body.message || 'That didn’t work.'),
               h('div', { class: 'stack' }, h('button', { onclick: () => startClock(kind) }, 'Try again'), h('button', { class: 'secondary', onclick: closeSheet }, 'Close')));
           }
+        // No connection: nothing was saved
         } catch {
           sheet(h('h2', {}, title), h('div', { class: 'note' }, 'No connection. Nothing was saved. Try again.'), h('button', { onclick: () => startClock(kind) }, 'Try again'));
         }
@@ -305,8 +361,10 @@
   }
 
   // ---------- time fixes ----------
+  // A date in the format a date-time box needs, in the phone's own time zone
   const localInput = d => new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 
+  // Send a time fix to the manager
   async function sendFix(body, err) {
     try {
       await api('/api/worker/corrections', { method: 'POST', body: JSON.stringify(body) });
@@ -315,6 +373,7 @@
     } catch (e) { err.replaceChildren(h('div', { class: 'note' }, e.message)); }
   }
 
+  // "Forgot to clock out": pick when you left (between clock-in and now) and say what happened
   function forgotSheet() {
     const left = h('input', { type: 'datetime-local', min: localInput(new Date(me.clockedInSince)), max: localInput(new Date()), 'aria-label': 'When you left' });
     const note = h('textarea', { placeholder: 'What happened? e.g. My phone died at 3pm', 'aria-label': 'What happened' });
@@ -323,11 +382,13 @@
       h('p', { class: 'muted' }, 'You clocked in at ' + time(me.clockedInSince) + ' on ' + day(me.clockedInSince) + '. When did you leave?'),
       left, note, err,
       h('div', { class: 'stack' }, h('button', { onclick: () => {
+        // A leaving time is required
         if (!left.value) return err.replaceChildren(h('div', { class: 'note' }, 'Choose when you left.'));
         sendFix({ kind: 'FORGOT_OUT', endedAt: new Date(left.value).toISOString(), note: note.value }, err);
       } }, 'Send to my manager'), h('button', { class: 'secondary', onclick: closeSheet }, 'Cancel')));
   }
 
+  // "Worked but couldn't clock in": pick the site, the day (in the last 30 days) and the hours
   function missedSheet() {
     const today = new Date();
     const site = h('select', { 'aria-label': 'Site' }, ...me.sites.map(s => h('option', { value: s.id }, s.name)));
@@ -341,6 +402,7 @@
       site, date, h('div', { style: 'display:flex;gap:10px' }, h('label', { class: 'small muted', style: 'flex:1' }, 'Started', from), h('label', { class: 'small muted', style: 'flex:1' }, 'Finished', to)),
       note, err,
       h('div', { class: 'stack' }, h('button', { onclick: () => {
+        // A day is required; turn the day and times into start and end moments
         if (!date.value) return err.replaceChildren(h('div', { class: 'note' }, 'Choose the day you worked.'));
         const start = new Date(date.value + 'T' + from.value);
         let end = new Date(date.value + 'T' + to.value);
@@ -349,6 +411,7 @@
       } }, 'Send to my manager'), h('button', { class: 'secondary', onclick: closeSheet }, 'Cancel')));
   }
 
+  // Demo only: a coloured picture with the worker's initials and the time, instead of a selfie
   function placeholderPhoto() {
     const c = document.createElement('canvas'); c.width = 480; c.height = 640; const g = c.getContext('2d');
     g.fillStyle = 'hsl(' + Math.floor(Math.random() * 360) + ' 25% 70%)'; g.fillRect(0, 0, 480, 640);
@@ -359,30 +422,39 @@
   }
 
   // ---------- cash out ----------
+  // The list of essentials for sale, loaded once
   let essentialsCatalogue = null;
+  // Draw the Cash out tab
   async function renderCash() {
     if (!me) return;
     const b = me.balance, fee = +b.fee;
+    // The most they can send now: what's available minus the fee, rounded down to the cent
     const maxNow = () => Math.max(0, Math.floor((+me.balance.available - fee) * 100) / 100);
     const max = maxNow();
+    // The amount box, a summary line, a message area and the Send button
     const amount = h('input', { class: 'amount', inputmode: 'decimal', placeholder: '0.00', 'aria-label': 'Amount in rand' });
     const summary = h('div', { class: 'muted small' });
     const msg = h('div');
     const send = h('button', { onclick: doSend }, 'Send to my bank');
+    // After every change: update the summary, and only allow Send for an amount between the minimum and the most
     const refresh = () => {
       const v = +amount.value || 0, max = maxNow();
       summary.textContent = v ? 'Fee ' + R(fee) + '. ' + R(v) + ' goes to your ' + me.bank + ' account.' : 'You can take up to ' + R(max) + ' (fee ' + R(fee) + ').';
       send.disabled = !(v >= +b.minPayout && v <= max);
     };
+    // Typing a new amount starts a new request
     amount.addEventListener('input', () => { cashKey = null; refresh(); });
+    // Quick-pick buttons for R100, R200 and R500 (only those they can afford), and Max
     const chips = [100, 200, 500].filter(v => v <= max).map(v => h('button', { class: 'chip', onclick: () => { amount.value = v; cashKey = null; refresh(); } }, 'R' + v));
     if (max >= +b.minPayout) chips.push(h('button', { class: 'chip', onclick: () => { amount.value = maxNow().toFixed(2); cashKey = null; refresh(); } }, 'Max'));
     refresh();
 
+    // Send the money to the bank
     async function doSend() {
       cashKey = cashKey || uuid(); // the same key on a retry, so a dropped connection can't pay twice
       send.disabled = true;
       try {
+        // Ask for the payout; then clear the form, say it's on its way, and watch for the bank's answer
         const p = await api('/api/worker/payouts', { method: 'POST', headers: { 'Idempotency-Key': cashKey }, body: JSON.stringify({ amount: +amount.value }) });
         cashKey = null; amount.value = '';
         msg.replaceChildren(h('div', { class: 'ok' }, R(p.amount) + ' is on its way.'));
@@ -390,24 +462,31 @@
       } catch (e) { msg.replaceChildren(h('div', { class: 'note' }, e.message)); send.disabled = false; }
     }
 
+    // Put the cash-out card together
     const cash = h('div', { class: 'card' }, h('h3', {}, 'Send money to my bank'),
       h('div', { class: 'label', 'data-available': 'Available now: ' }, 'Available now: ' + R(b.available)), amount, h('div', {}, ...chips), summary,
       h('div', { style: 'margin-top:12px' }, send), msg);
 
+    // Load the essentials list the first time, then show both cards
     essentialsCatalogue = essentialsCatalogue || await api('/api/worker/essentials');
     $('tab-cash').replaceChildren(cash, essentialsCard(b));
   }
 
+  // The card for buying airtime, data, electricity or groceries
   function essentialsCard(b) {
     let type = 'AIRTIME', network = 'MTN';
     const box = h('div', { class: 'card' });
+    // Draw the card for the chosen product
     const render = () => {
       const p = essentialsCatalogue.find(x => x.type === type);
+      // One button per product; tapping one starts a new request
       const chips = essentialsCatalogue.map(x => h('button', { class: 'chip' + (x.type === type ? ' on' : ''), onclick: () => { type = x.type; essentialKey = null; render(); } }, x.label));
+      // A network picker (only for products that have networks) and a phone or meter number box (if needed)
       const nets = p.networks.length ? h('select', { 'aria-label': 'Network', onchange: e => network = e.target.value }, ...p.networks.map(n => h('option', { selected: n === network }, n))) : null;
       const recipient = p.recipientLabel ? h('input', { inputmode: 'numeric', placeholder: p.recipientLabel, 'aria-label': p.recipientLabel }) : null;
       const amount = h('input', { inputmode: 'decimal', placeholder: 'Amount (R' + p.min + '–R' + p.max + ')', 'aria-label': 'Amount' });
       const out = h('div');
+      // Buy it: same request id on a retry, so it can't be bought twice; then show the voucher code
       const buy = h('button', { onclick: async () => {
         essentialKey = essentialKey || uuid(); buy.disabled = true;
         try {
@@ -421,6 +500,7 @@
         } catch (e) { out.replaceChildren(h('div', { class: 'note' }, e.message)); }
         buy.disabled = false;
       } }, 'Buy with no fee');
+      // Put the card together, leaving out the parts this product doesn't need
       box.replaceChildren(...[h('h3', {}, 'Buy essentials, no fee'), h('div', { class: 'label', style: 'margin-bottom:8px', 'data-available': 'Paid from what you can take now: ' }, 'Paid from what you can take now: ' + R(b.available)),
         h('div', {}, ...chips), nets, recipient, amount, buy, out].filter(Boolean));
     };
@@ -428,6 +508,7 @@
     return box;
   }
 
+  // Check every 1.5 seconds (for up to 30 seconds) whether the bank paid or refused, and say so
   async function watch(id, msg) {
     for (let i = 0; i < 20; i++) {
       await new Promise(r => setTimeout(r, 1500));
@@ -442,19 +523,25 @@
   }
 
   // ---------- shifts ----------
+  // Load open shifts. viewing = the Shifts tab is open; otherwise just check for new ones.
   async function loadShifts(viewing) {
     const shifts = await api('/api/worker/open-shifts');
+    // New open shifts the worker hasn't seen: show a dot on the tab
     const fresh = shifts.filter(s => s.status === 'OPEN' && !seenShifts.has(s.id));
     $('shiftBadge').hidden = !fresh.length || viewing;
+    // If they allowed notifications, tell them about a new one
     if (fresh.length && !viewing && 'Notification' in window && Notification.permission === 'granted') {
       const s = fresh[0];
       new Notification('Open shift at ' + s.siteName, { body: day(s.startsAt) + ' ' + time(s.startsAt) + '–' + time(s.endsAt) + (+s.bonus ? ' · ' + R(s.bonus) + ' bonus' : ''), icon: '/app/icon.svg', tag: s.id });
     }
+    // Remember what's been seen (the last 200 on the phone)
     if (viewing) { shifts.forEach(s => seenShifts.add(s.id)); localStorage.setItem('mvuzo.seenShifts', JSON.stringify([...seenShifts].slice(-200))); }
     else { fresh.forEach(s => seenShifts.add(s.id)); }
 
+    // Shifts they took, and shifts still open
     const mine = shifts.filter(s => s.status === 'CLAIMED');
     const open = shifts.filter(s => s.status === 'OPEN' && !s.expired);
+    // One shift: when, the bonus, where, and either a Take button or when to clock in (from 30 minutes before)
     const item = s => h('div', { class: 'list-item' },
       h('div', { class: 'top' }, h('b', {}, day(s.startsAt) + ', ' + time(s.startsAt) + '–' + time(s.endsAt)), +s.bonus ? h('span', { class: 'bonus' }, '+' + R(s.bonus)) : null),
       h('div', { class: 'muted small' }, s.siteName + (s.note ? ' · ' + s.note : '')),
@@ -463,28 +550,35 @@
         try { await api('/api/worker/open-shifts/' + s.id + '/claim', { method: 'POST' }); loadShifts(true); }
         catch (err) { e.target.replaceWith(h('div', { class: 'note' }, err.message)); }
       } }, 'Take this shift')) : h('div', { class: 'small', style: 'margin-top:6px;color:var(--accent)' }, 'Yours. Clock in from ' + time(new Date(new Date(s.startsAt) - 30 * 60000).toISOString()) + '. Paid in full when you clock out.'));
+    // A button to turn on notifications, if they haven't said yes or no yet
     const alerts = 'Notification' in window && Notification.permission === 'default'
       ? h('button', { class: 'secondary', style: 'margin-bottom:14px', onclick: async () => { await Notification.requestPermission(); loadShifts(true); } }, 'Tell me about new shifts') : null;
+    // Draw the Shifts tab
     if (viewing) $('tab-shifts').replaceChildren(alerts || '',
       mine.length ? h('div', { class: 'card' }, h('h3', {}, 'Your shifts'), ...mine.map(item)) : '',
       h('div', { class: 'card' }, h('h3', {}, 'Open shifts'), ...(open.length ? open.map(item) : [h('div', { class: 'muted' }, 'No open shifts right now. We’ll show new ones here.')])));
   }
 
   // ---------- history ----------
+  // Draw the History tab: payslips, time fixes and every payout
   async function loadHistory() {
     const [list, slips, myFixes] = await Promise.all([api('/api/worker/payouts'), api('/api/worker/payslips'), api('/api/worker/corrections')]);
+    // "2026-11" -> "November 2026"
     const monthName = p => new Date(p + '-01T12:00:00Z').toLocaleDateString('en-ZA', { month: 'long', year: 'numeric' });
+    // Payslips, each linking to the full payslip page
     const payslipCard = h('div', { class: 'card' }, h('h3', {}, 'Payslips'),
       ...(slips.length ? slips.map(s => h('a', { class: 'list-item', href: '/app/payslip.html?period=' + s.period },
         h('div', { class: 'top' }, h('span', {}, monthName(s.period)), h('b', { class: 'num' }, R(s.totalPaid))),
         h('div', { class: 'small muted' }, (s.status === 'APPROVED' ? 'Paid' : 'Payday still to come') + ' \u00b7 gross ' + R(s.gross))))
         : [h('div', { class: 'muted' }, 'Your first payslip appears when the month is closed.')]));
+    // Time fixes, with their status in plain words and the manager's note
     const fixWords = { PENDING: 'Waiting for your manager', APPROVED: 'Approved, paid', REJECTED: 'Not approved', CANCELLED: 'Not needed, you clocked out' };
     const fixCard = myFixes.length ? h('div', { class: 'card' }, h('h3', {}, 'Time fixes'), ...myFixes.map(f => h('div', { class: 'list-item' },
       h('div', { class: 'top' }, h('span', {}, f.kind === 'FORGOT_OUT' ? 'Forgot to clock out' : 'Couldn\u2019t clock in'),
         h('span', { class: 'small ' + ({ PENDING: 'PENDING', APPROVED: 'SETTLED', REJECTED: 'FAILED' }[f.status] || 'muted') }, fixWords[f.status])),
       h('div', { class: 'small muted' }, day(f.startedAt) + ', ' + time(f.startedAt) + '\u2013' + time(f.endedAt) + ' at ' + f.siteName),
       f.decisionNote && f.status !== 'CANCELLED' ? h('div', { class: 'small' }, 'Manager: ' + f.decisionNote) : null))) : null;
+    // Payouts, with plain names for each kind and status
     const kind = { ADVANCE: 'Early pay', BOUNTY: 'Open shift, paid in full', ESSENTIAL: 'Bought', MILESTONE: 'Project milestone' };
     const status = { SETTLED: 'Paid', PENDING: 'Sending…', FAILED: 'Failed, money returned' };
     $('tab-history').replaceChildren(payslipCard, fixCard || '', h('div', { class: 'card' }, h('h3', {}, 'Money you’ve had'),
@@ -497,9 +591,12 @@
   }
 
   // ---------- start ----------
+  // Install the offline helper (sw.js)
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/app/sw.js').catch(() => {});
+  // No token: sign in. Otherwise load and open the tab in the address (Today by default).
   if (!token) showSignin();
   else load().then(() => showTab(location.hash.slice(1) || 'today')).catch(() => {});
+  // Refresh every 20 seconds, but not while a pop-up panel is open
   setInterval(() => { if (token && $('sheet').hidden) load().catch(() => {}); }, 20000);
 })();
 </script>

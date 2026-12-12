@@ -4,12 +4,16 @@ import java.math.BigDecimal;
 import java.util.UUID;
 
 /** A bank or payment partner that can send money instantly (for example over PayShap). */
+// This is an interface: it only says WHAT a payment partner must be able to do, not HOW.
+// FakePayoutProvider is the pretend bank used in the demo; a real bank would be another class.
 public interface PayoutProvider {
 
     /** idempotencyKey is the payout id: sending the same payout twice must not pay twice. */
+    // Everything the bank needs to know to send one payment
     record Instruction(UUID idempotencyKey, BigDecimal amount, String accountHolder, String bankName,
                        String accountLast4, String reference) {}
 
     /** Returns the provider's reference. The final result arrives later on the webhook. */
+    // Ask the bank to send the money (the bank tells us later whether it worked)
     String send(Instruction instruction);
 }

@@ -151,68 +151,99 @@
 <div class="toast" id="toast"></div>
 
 <script>
+// Everything sits inside a function that runs straight away, so its names don't clash with anything else
 (() => {
+  // A short way to find an element by its id: $('main')
   const $ = id => document.getElementById(id);
+  // Where the employer key is kept while this browser tab is open
   const KEY = 'mvuzo.employerKey';
+  // Show money the South African way: R1 234,50
   const nf = new Intl.NumberFormat('en-ZA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const R = v => 'R' + nf.format(Number(v || 0));
+  // Dates and times in South African time: 07:00, "Mon 7 Dec", "Monday 7 December", "November 2026"
   const tz = { timeZone: 'Africa/Johannesburg' };
   const time = iso => new Date(iso).toLocaleTimeString('en-ZA', { hour: '2-digit', minute: '2-digit', ...tz });
   const day = iso => new Date(iso).toLocaleDateString('en-ZA', { weekday: 'short', day: 'numeric', month: 'short', ...tz });
   const longDay = d => new Date(d + 'T12:00:00Z').toLocaleDateString('en-ZA', { weekday: 'long', day: 'numeric', month: 'long' });
   const monthName = p => new Date(p + '-01T12:00:00Z').toLocaleDateString('en-ZA', { month: 'long', year: 'numeric' });
+  // The employer key, if this tab is already signed in
   let key = sessionStorage.getItem(KEY);
+  // Which tab is open: the part after # in the address, Overview by default
   let tab = location.hash.slice(1) || 'overview';
+  // dash = the dashboard data; fixes = time fixes; payrollPeriod = the month on the Payroll tab;
+  // timer = the auto-refresh; lastInvite = a new worker's app link, shown once
   let dash = null, fixes = [], payrollPeriod = null, timer = null, lastInvite = null;
 
+  // A small helper that builds a piece of the page:
+  // h('button', { onclick: go }, 'Save') makes a Save button that runs go() when clicked
   function h(tag, attrs = {}, ...kids) {
     const n = document.createElement(tag);
+    // class sets the style, on... attaches a click or submit handler, anything else is set as an attribute
     for (const [k, v] of Object.entries(attrs)) {
       if (k === 'class') n.className = v; else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
       else if (v !== false && v != null) n.setAttribute(k, v === true ? '' : v);
     }
+    // Add the children; plain text becomes a text node, and null or false is skipped
     for (const c of kids.flat()) if (c != null && c !== false) n.append(c instanceof Node ? c : document.createTextNode(c));
     return n;
   }
+  // A short message at the bottom of the screen that fades after 3.2 seconds
   function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove('show'), 3200); }
+  // A titled section with a grey hint next to the title
   const section = (title, hint, ...kids) => h('section', {}, h('h2', {}, title, hint ? h('span', { class: 'hint' }, hint) : null), ...kids);
+  // A table. A heading ending in a space is a number column (right-aligned); no rows shows the empty message.
   const table = (heads, rows, empty) => h('table', {}, h('thead', {}, h('tr', {}, ...heads.map(x => h('th', { class: x.endsWith(' ') ? 'num' : '' }, x.trim())))),
     h('tbody', {}, ...(rows.length ? rows : [h('tr', {}, h('td', { colspan: heads.length, class: 'empty' }, empty))])));
+  // One table cell (num = right-aligned)
   const cell = (v, num) => h('td', num ? { class: 'num' } : {}, v);
 
+  // Call the server with the employer key and return its answer
   async function api(path, opts = {}) {
     const res = await fetch(path, { ...opts, headers: { 'X-Api-Key': key, 'Content-Type': 'application/json', ...(opts.headers || {}) } });
+    // 401 = the key isn't accepted: sign out
     if (res.status === 401) { signOut(); throw new Error('Sign in again'); }
+    // Any other error: raise it with the server's plain message
     if (!res.ok) { const b = await res.json().catch(() => ({})); throw new Error(b.message || res.statusText); }
+    // JSON answers are read; anything else (the bank file) is handed back as it is
     return (res.headers.get('content-type') || '').includes('json') ? res.json() : res;
   }
+  // Run a button's action, show a message, and redraw the page; on an error, show the error
   async function act(fn, done) { try { const r = await fn(); if (done) toast(done); await render(true); return r; } catch (e) { toast(e.message); } }
 
+  // Show the sign-in screen
   function showGate(msg) {
     $('app').hidden = true; $('gate').hidden = false; $('gateError').textContent = msg || '';
+    // On the public demo, lead with the "Try the demo" button instead of the key box
     fetch('/api/demo').then(r => r.json()).then(d => {
       if (!d.enabled) return;
       $('demoIntro').hidden = false; $('keyBox').hidden = true;
       $('keyHint').textContent = 'Paste your employer key.';
     }).catch(() => {});
   }
+  // Forget the key and the demo workers, stop refreshing, and go back to sign-in
   function signOut() { sessionStorage.removeItem(KEY); sessionStorage.removeItem('mvuzo.demoWorkers'); key = null; clearInterval(timer); showPhones(); showGate(); }
+  // "I have a key" shows the key box
   $('haveKey').addEventListener('click', () => { $('demoIntro').hidden = true; $('keyBox').hidden = false; $('keyInput').focus(); });
+  // "Try the demo": ask the server for a fresh made-up company
   $('demoStart').addEventListener('click', async () => {
+    // Disable the button while it works, so it can't be clicked twice
     const b = $('demoStart'); b.disabled = true; b.textContent = 'Setting up your company\u2026 about 20 seconds';
     $('demoError').textContent = '';
     try {
       const res = await fetch('/api/demo/start', { method: 'POST' });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(d.message || 'The demo couldn\u2019t start. Try again.');
+      // Keep the company's key and its workers' app links for this tab
       key = d.employerKey;
       sessionStorage.setItem(KEY, key);
       sessionStorage.setItem('mvuzo.demoWorkers', JSON.stringify(d.workers));
+      // Open the Overview, start refreshing, and show the workers' phone links
       location.hash = 'overview'; tab = 'overview';
       await render(true); start(); showPhones();
     } catch (e) { $('demoError').textContent = e.message; }
     b.disabled = false; b.textContent = 'Try the demo';
   });
+  // Demo only: a bar of links that open each worker's phone app in a new tab
   function showPhones() {
     const workers = JSON.parse(sessionStorage.getItem('mvuzo.demoWorkers') || 'null');
     $('phones').hidden = !workers;
@@ -221,25 +252,37 @@
       ...workers.map(w => h('a', { href: w.link, target: '_blank', rel: 'noopener' }, w.name + ' \u2197')),
       h('span', { class: 'muted' }, 'Opens their phone app in a new tab. Demo data is wiped at 03:00.'));
   }
+  // Signing in with a key: keep it only if the dashboard loads with it
   $('gateForm').addEventListener('submit', async e => {
+    // preventDefault stops the browser reloading the page on submit
     e.preventDefault(); key = $('keyInput').value.trim();
     try { await render(true); sessionStorage.setItem(KEY, key); $('keyInput').value = ''; start(); }
     catch { key = null; showGate('That key was not accepted.'); }
   });
+  // The Sign out button
   $('signOut').addEventListener('click', signOut);
+  // Clicking a tab changes the address; redraw for the new tab
   window.addEventListener('hashchange', () => { tab = location.hash.slice(1) || 'overview'; lastInvite = null; render(true); });
 
+  // Load the latest data and draw the open tab. force = redraw even if a form is being filled in.
   async function render(force) {
+    // Load the dashboard and the time fixes at the same time
     [dash, fixes] = await Promise.all([api('/api/employer/dashboard'), api('/api/employer/corrections')]);
+    // The red number on the Time fixes tab
     const waiting = fixes.filter(f => f.status === 'PENDING').length;
     $('fixCount').hidden = !waiting; $('fixCount').textContent = waiting;
+    // Show the app with the company's name
     $('gate').hidden = true; $('app').hidden = false;
     $('empName').textContent = dash.employer.name;
+    // The ledger check at the top: green when everything adds up to zero, red if not
     const pill = $('ledgerPill');
     pill.textContent = dash.ledger.balanced ? 'Ledger balanced' : 'Ledger out by ' + R(dash.ledger.grandTotal);
     pill.classList.toggle('bad', !dash.ledger.balanced);
+    // Underline the open tab
     document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === tab));
+    // The Payroll tab starts on last month
     payrollPeriod = payrollPeriod || dash.previousPeriod;
+    // Which function draws which tab
     const views = { overview, team, fixes: timeFixes, shifts, projects, payroll, settings };
     const focused = document.activeElement && document.activeElement.closest('form');
     if (!force && focused && tab !== 'overview') return; // the background refresh leaves a half-filled form alone
@@ -250,25 +293,32 @@
   }
 
   // ---------- overview ----------
+  // The Overview tab
   function overview() {
+    // One row per worker, adding up the month's totals along the way
     let gross = 0, taken = 0, owed = 0;
     const rows = dash.workers.map(w => {
       const b = w.balance; gross += +b.earnedGross; taken += +b.alreadyTaken + +b.paidInstantly; owed += +b.owedAtPayday;
       return h('tr', {}, cell(w.name), cell(String(w.hours), 1), cell(R(b.earnedGross), 1), cell(R(b.earnedNet), 1),
         cell(R(+b.alreadyTaken + +b.paidInstantly), 1), cell(R(b.available), 1));
     });
+    // With only one site, its name goes in the heading instead of on every line
     const oneSite = dash.sites.length === 1 ? dash.sites[0].name : null;
+    // Plain names for each kind of payout
     const kindLabel = { ADVANCE: 'early pay', BOUNTY: 'open shift, in full', ESSENTIAL: 'essentials', MILESTONE: 'milestone' };
     return [
+      // Four headline figures across the top
       h('div', { class: 'figures' },
         fig('On site now', dash.onSite.length, dash.sites.map(s => s.name).join(', ')),
         fig('Earned this month', R(gross), 'gross, verified work'),
         fig('Paid before payday', R(taken), 'early pay, open shifts, milestones'),
         fig('Owed at payday', R(owed), 'net pay not yet paid')),
+      // Two columns: workers and payouts on the left, who's on site and clock-ins on the right
       h('div', { class: 'grid' },
         h('div', {},
           section('Workers', monthName(dash.period) + ' \u00b7 advance limit ' + Math.round(dash.employer.advanceLimitPct * 100) + '% of net',
             table(['Name', 'Hours ', 'Gross ', 'Net earned ', 'Paid early ', 'Can take now '], rows, 'No workers yet')),
+          // The latest payouts, newest first
           section('Payouts', 'money sent before payday',
             dash.payouts.length ? h('table', {}, h('thead', {}, h('tr', {}, ...['When', 'Worker', 'For', 'Amount ', 'Status'].map(t =>
               h('th', t.endsWith(' ') ? { class: 'num' } : {}, t.trim())))),
@@ -281,9 +331,11 @@
               }))) : h('div', { class: 'empty' }, 'No payouts yet'),
             moreButton('payouts', dash.payouts, 'bar'))),
         h('div', {},
+          // Who's clocked in now
           section('On site', oneSite ? 'at ' + oneSite : null, h('ul', { class: 'feed' }, ...(dash.onSite.length ? dash.onSite.map(s =>
             h('li', {}, h('time', {}, time(s.since)), h('div', {}, h('span', { class: 'dot' }), s.worker, oneSite ? null : h('span', { class: 'muted' }, ' \u00b7 ' + s.site))))
             : [h('li', { class: 'empty' }, 'Nobody is clocked in')]))),
+          // Every clock-in and clock-out attempt, in a box that scrolls; refused ones show why
           section('Clock-ins', 'rejected attempts are kept', h('ul', { class: 'feed scroll' }, ...dash.activity.map(a => {
             const body = h('div', {}, a.worker, h('span', { class: 'muted' }, ' \u00b7 ' + (a.kind === 'IN' ? 'in' : 'out') + ' \u00b7 ' + a.distanceM + ' m' + (oneSite ? '' : ' from ' + a.site)));
             if (!a.accepted) body.append(h('div', { class: 'why' }, 'Rejected: ' + a.reason));
@@ -292,26 +344,35 @@
     ];
   }
   // Long lists show the latest few; the rest are one click away
+  // FEW = how many to show; expanded = which lists are showing everything
   const FEW = 6, expanded = {};
+  // The first 6 items, or all of them once "Show all" was clicked
   const firstFew = (key, items) => expanded[key] ? items : items.slice(0, FEW);
+  // The "Show all" / "Show fewer" button (only when there are more than 6)
   const moreButton = (key, items, cls) => items.length > FEW ? h('div', { class: cls || 'more' },
     h('button', { class: 'link small', type: 'button', onclick: () => { expanded[key] = !expanded[key]; render(true); } },
       expanded[key] ? 'Show fewer' : 'Show all ' + items.length)) : null;
   // Today's entries show the time; older ones say which day
+  // Today's date, to compare with
   const today = () => new Date().toLocaleDateString('en-ZA', tz);
+  // A time, with the day added when it isn't today
   const stamp = (iso, inline) => {
     if (new Date(iso).toLocaleDateString('en-ZA', tz) === today()) return time(iso);
     const d = new Date(iso).toLocaleDateString('en-ZA', { weekday: 'short', day: 'numeric', ...tz });
     return inline ? d + ', ' + time(iso) : h('span', {}, time(iso), h('span', { class: 'when' }, d));
   };
+  // One headline figure: a label, a big value, and a small line underneath
   const fig = (label, value, sub) => h('div', { class: 'figure' }, h('div', { class: 'label' }, label), h('div', { class: 'value' }, String(value)), h('div', { class: 'sub' }, sub));
 
   // ---------- team ----------
+  // The Team tab: add workers, manage them, and add sites
   async function team() {
     const workers = await api('/api/employer/workers');
+    // Right after adding a worker: their app link, with a Copy button (shown only once)
     const invite = lastInvite ? h('div', { class: 'invite' }, h('b', {}, 'Send this link to ' + lastInvite.name + ' on WhatsApp or SMS.'),
       h('code', {}, lastInvite.link), h('button', { onclick: () => navigator.clipboard.writeText(lastInvite.link).then(() => toast('Link copied')) }, 'Copy link'),
       h('span', { class: 'muted small' }, ' It opens their Mvuzo app. It’s only shown once.')) : null;
+    // The "Add a worker" form. On submit: send it, then build their app link from the token.
     const form = h('form', { class: 'inline', onsubmit: async e => {
       e.preventDefault(); const f = new FormData(e.target);
       const r = await act(() => api('/api/employer/workers', { method: 'POST', body: JSON.stringify({
@@ -326,12 +387,14 @@
       h('label', {}, 'Bank', h('select', { name: 'bank' }, ...['Capitec', 'FNB', 'Standard Bank', 'Absa', 'Nedbank', 'TymeBank', 'African Bank'].map(b => h('option', {}, b)))),
       h('label', {}, 'Last 4 digits of account', h('input', { name: 'last4', pattern: '\\d{4}', maxlength: 4, required: true, style: 'width:90px' })),
       h('button', { class: 'primary', type: 'submit' }, 'Add worker'));
+    // One row per worker, with buttons for a new app link and to switch them off or on
     const rows = workers.map(w => h('tr', {}, cell(w.fullName), cell(w.occupation), cell(R(w.hourlyRate), 1), cell(w.bankName + ' ****' + w.accountLast4),
       cell(w.active ? h('span', { class: 'pill' }, 'Active') : h('span', { class: 'pill grey' }, 'Inactive')),
       h('td', { class: 'num' },
         h('button', { onclick: async () => { const r = await act(() => api('/api/employer/workers/' + w.id + '/reset-token', { method: 'POST' }), 'Old link stopped working');
           if (r) { lastInvite = { name: w.fullName, link: location.origin + '/app/#t=' + r.token }; render(true); } } }, 'New app link'), ' ',
         h('button', { onclick: () => act(() => api('/api/employer/workers/' + w.id + '/active', { method: 'POST', body: JSON.stringify({ active: !w.active }) }), w.active ? 'Worker deactivated' : 'Worker reactivated') }, w.active ? 'Deactivate' : 'Reactivate'))));
+    // The "Add site" form. "Use my location" fills in the browser's GPS position.
     const siteForm = h('form', { class: 'inline', onsubmit: async e => {
       e.preventDefault(); const f = new FormData(e.target);
       await act(() => api('/api/employer/sites', { method: 'POST', body: JSON.stringify({ name: f.get('name'), lat: +f.get('lat'), lng: +f.get('lng'), radiusM: +f.get('radius') }) }), 'Site added');
@@ -342,6 +405,7 @@
       h('label', {}, 'Radius (m)', h('input', { name: 'radius', type: 'number', min: 20, max: 2000, value: 150, style: 'width:90px' })),
       h('button', { type: 'button', onclick: e => navigator.geolocation.getCurrentPosition(p => { const f = e.target.form; f.lat.value = p.coords.latitude.toFixed(6); f.lng.value = p.coords.longitude.toFixed(6); }, () => toast('Location not available')) }, 'Use my location'),
       h('button', { class: 'primary', type: 'submit' }, 'Add site'));
+    // Put the tab together
     return [section('Add a worker', 'they get a link to the app on their phone', form, invite),
       section('Team', workers.length + ' people', table(['Name', 'Occupation', 'Rate ', 'Paid into', 'Status', ' '], rows, 'No workers yet')),
       section('Sites', 'workers can only clock in inside a site’s circle',
@@ -349,10 +413,13 @@
   }
 
   // ---------- time fixes ----------
+  // The Time fixes tab
   function timeFixes() {
+    // Minutes as hours ("7.5 h"), when and where the time was, and what was asked for
     const hrs = m => (m / 60).toFixed(1) + ' h';
     const when = f => day(f.startedAt) + ', ' + time(f.startedAt) + '\u2013' + time(f.endedAt) + ' (' + hrs(f.minutes) + ') at ' + f.siteName;
     const title = f => f.kind === 'FORGOT_OUT' ? 'Forgot to clock out' : 'Worked but couldn\u2019t clock in';
+    // Each fix waiting for a decision: who, what, their note, and Approve / Don't approve (with a reason)
     const pending = fixes.filter(f => f.status === 'PENDING').map(f => h('div', { class: 'fix' },
       h('div', {}, h('b', {}, f.workerName), ' \u00b7 ' + title(f), h('div', { class: 'muted' }, when(f)),
         h('div', { class: 'say' }, '\u201c' + f.note + '\u201d'), h('div', { class: 'muted small', style: 'margin-top:4px' }, 'Asked ' + day(f.createdAt) + ' ' + time(f.createdAt))),
@@ -360,6 +427,7 @@
         h('button', { class: 'primary', type: 'button', onclick: () => act(() => api('/api/employer/corrections/' + f.id + '/approve', { method: 'POST', body: '{}' }), 'Approved. ' + f.workerName.split(' ')[0] + ' is paid for this time.') }, 'Approve and pay'),
         h('input', { name: 'reason', placeholder: 'Reason, if not approving', style: 'width:190px' }),
         h('button', { type: 'button', onclick: e => act(() => api('/api/employer/corrections/' + f.id + '/reject', { method: 'POST', body: JSON.stringify({ reason: e.target.form.reason.value }) }), 'Not approved. The worker sees your reason.') }, 'Don\u2019t approve'))));
+    // Fixes already decided, as a table
     const words = { APPROVED: 'Approved', REJECTED: 'Not approved', CANCELLED: 'Not needed (clocked out in the app)' };
     const done = fixes.filter(f => f.status !== 'PENDING').map(f => h('tr', {}, cell(f.workerName), cell(title(f)), cell(when(f)),
       cell(h('span', { class: 'status ' + (f.status === 'APPROVED' ? 'SETTLED' : f.status === 'REJECTED' ? 'FAILED' : '') }, words[f.status])), cell(f.decisionNote && f.status !== 'CANCELLED' ? f.decisionNote : '')));
@@ -369,14 +437,19 @@
   }
 
   // ---------- open shifts ----------
+  // The Open shifts tab
   async function shifts() {
     const list = await api('/api/employer/open-shifts');
+    // Today as 2026-12-07 (the format a date box needs)
     const today = new Date().toLocaleDateString('en-CA', tz);
+    // The "Post shift" form
     const form = h('form', { class: 'inline', onsubmit: async e => {
       e.preventDefault(); const f = new FormData(e.target);
+      // A date and time in South African time (+02:00) as a moment the server understands
       const at = (d, t) => new Date(d + 'T' + t + ':00+02:00').toISOString();
       let ends = at(f.get('date'), f.get('end'));
       if (f.get('end') <= f.get('start')) ends = new Date(new Date(ends).getTime() + 86400000).toISOString(); // past midnight
+      // Post it, then say how many off-duty workers can see it
       const r = await act(() => api('/api/employer/open-shifts', { method: 'POST', body: JSON.stringify({
         siteId: f.get('site'), startsAt: at(f.get('date'), f.get('start')), endsAt: ends, bonus: +f.get('bonus') || 0, note: f.get('note') }) }));
       if (r) { toast('Posted. ' + r.notified + ' off-duty worker' + (r.notified === 1 ? '' : 's') + ' can see it now.'); e.target.reset(); }
@@ -388,21 +461,26 @@
       h('label', {}, 'Bonus (R)', h('input', { name: 'bonus', type: 'number', min: 0, step: '1', placeholder: '0', style: 'width:90px' })),
       h('label', {}, 'Note', h('input', { name: 'note', placeholder: 'e.g. Cover for Sipho' })),
       h('button', { class: 'primary', type: 'submit' }, 'Post shift'));
+    // A coloured label for each shift's status
     const pill = s => s.expired ? h('span', { class: 'pill grey' }, s.status === 'OPEN' ? 'Nobody took it' : 'Missed')
       : h('span', { class: 'pill ' + ({ OPEN: 'amber', CLAIMED: '', COMPLETED: '', CANCELLED: 'grey' }[s.status]) },
         { OPEN: 'Waiting for someone', CLAIMED: 'Taken', COMPLETED: 'Done, paid in full', CANCELLED: 'Cancelled' }[s.status]);
+    // One row per shift; a Cancel button while nobody has started it
     const rows = list.map(s => h('tr', {}, cell(day(s.startsAt) + ' ' + time(s.startsAt) + '–' + time(s.endsAt)), cell(s.siteName),
       cell(+s.bonus ? R(s.bonus) : '–', 1), cell(pill(s)), cell(s.claimedByName || h('span', { class: 'muted' }, '–')),
       cell(s.note || ''), h('td', { class: 'num' }, (s.status === 'OPEN' || (s.status === 'CLAIMED' && !s.sessionId)) && !s.expired
         ? h('button', { onclick: () => act(() => api('/api/employer/open-shifts/' + s.id + '/cancel', { method: 'POST' }), 'Shift cancelled') }, 'Cancel') : null)));
+    // Put the tab together
     return [section('Post an urgent shift', 'off-duty workers see it in their app; the first to take it gets it', form),
       section('Open shifts', 'the worker is paid the shift and bonus in full when they clock out',
         table(['When', 'Site', 'Bonus ', 'Status', 'Taken by', 'Note', ' '], rows, 'No open shifts posted yet'))];
   }
 
   // ---------- projects ----------
+  // The Projects tab
   async function projects() {
     const list = await api('/api/employer/projects');
+    // The "New project" form: a name and a budget to set aside
     const create = h('form', { class: 'inline', onsubmit: async e => {
       e.preventDefault(); const f = new FormData(e.target);
       await act(() => api('/api/employer/projects', { method: 'POST', body: JSON.stringify({ name: f.get('name'), budget: +f.get('budget') }) }), 'Budget set aside');
@@ -410,8 +488,12 @@
       h('label', {}, 'Project', h('input', { name: 'name', required: true, placeholder: 'e.g. Boundary wall, Erf 1203' })),
       h('label', {}, 'Budget (R)', h('input', { name: 'budget', type: 'number', min: 1, step: '0.01', required: true, style: 'width:130px' })),
       h('button', { class: 'primary', type: 'submit' }, 'Set budget aside'));
+    // Only active workers can be put on a milestone
     const active = dash.workers.filter(w => w.active);
+    // One card per project
     const cards = list.map(p => {
+      // Each milestone: who's on it, the amount, and Verify and pay / Cancel while it's waiting.
+      // confirm() asks "are you sure?" before paying.
       const ms = p.milestones.map(m => h('div', { class: 'ms' },
         h('div', {}, h('b', {}, m.name), h('div', { class: 'muted small' }, m.workers.join(', ') + (m.releasedAt ? ' · paid ' + day(m.releasedAt) : ''))),
         h('div', { class: 'num' }, R(m.amount)),
@@ -419,6 +501,7 @@
           ? [h('button', { class: 'primary', onclick: () => confirm('Pay ' + R(m.amount) + ' to ' + m.workers.join(', ') + ' now?') && act(() => api('/api/employer/projects/' + p.id + '/milestones/' + m.id + '/verify', { method: 'POST' }), 'Milestone verified. Workers are being paid.') }, 'Verify and pay'), ' ',
              h('button', { onclick: () => act(() => api('/api/employer/projects/' + p.id + '/milestones/' + m.id + '/cancel', { method: 'POST' }), 'Milestone cancelled') }, 'Cancel')]
           : h('span', { class: 'status ' + m.status }, { RELEASED: 'Paid', CANCELLED: 'Cancelled', PENDING: 'Waiting' }[m.status]))));
+      // The "Add milestone" form (only for active projects). Its amount can't be more than what's not yet allocated.
       const add = p.status === 'ACTIVE' ? h('form', { class: 'inline', style: 'border-top:1px solid var(--rule)', onsubmit: async e => {
         e.preventDefault(); const f = new FormData(e.target);
         await act(() => api('/api/employer/projects/' + p.id + '/milestones', { method: 'POST', body: JSON.stringify({ name: f.get('name'), amount: +f.get('amount'), workerIds: f.getAll('w') }) }), 'Milestone added');
@@ -427,6 +510,7 @@
         h('label', {}, 'Pays (R)', h('input', { name: 'amount', type: 'number', min: 1, max: p.unallocated, step: '0.01', required: true, style: 'width:110px' })),
         h('div', { class: 'field' }, 'Split equally between', h('div', { class: 'checks' }, ...active.map(w => h('label', {}, h('input', { type: 'checkbox', name: 'w', value: w.id }), w.name)))),
         h('button', { type: 'submit' }, 'Add milestone')) : null;
+      // The card: name, status, money figures, and Close project (after an "are you sure?")
       return h('section', {}, h('h2', {}, p.name, h('span', { class: 'pill' + (p.status === 'CLOSED' ? ' grey' : '') }, p.status === 'ACTIVE' ? 'Active' : 'Closed'),
           h('span', { class: 'spacer' }),
           h('span', { class: 'hint num' }, 'Budget ' + R(p.budget) + ' · paid ' + R(p.released) + ' · still set aside ' + R(p.escrowBalance) + ' · not yet allocated ' + R(p.unallocated)),
@@ -437,19 +521,27 @@
   }
 
   // ---------- payroll ----------
+  // The Payroll tab
   async function payroll() {
     const run = await api('/api/employer/payroll/' + payrollPeriod);
+    // A month picker with the last 6 months
     const months = [];
     for (let i = 1; i <= 6; i++) { const d = new Date(dash.period + '-01T12:00:00Z'); d.setUTCMonth(d.getUTCMonth() - i); months.push(d.toISOString().slice(0, 7)); }
     const picker = h('select', { onchange: e => { payrollPeriod = e.target.value; render(true); } }, ...months.map(m => h('option', { value: m, selected: m === payrollPeriod }, monthName(m))));
+    // Once a month is locked, each name links to that worker's payslip
     const name = l => run.status === 'OPEN' ? l.workerName
       : h('a', { class: 'slip', href: '/app/payslip.html?period=' + payrollPeriod + '&worker=' + l.workerId, title: 'Open payslip' }, l.workerName);
+    // One row per worker
     const lines = run.lines.map(l => h('tr', {}, cell(name(l)), cell((l.minutes / 60).toFixed(1), 1), cell(R(l.gross), 1),
       cell(R(l.payeFinal), 1), cell(R(l.uif), 1), cell(R(+l.advances + +l.fees), 1), cell(R(l.netDue), 1)));
     const t = run.totals, s = run.sars;
+    // A sentence explaining where the month is
     const words = { OPEN: 'Not locked. Figures are a preview.', LOCKED: 'Locked. PAYE recalculated on actual earnings. Click a name for the payslip.', APPROVED: 'Approved. Salaries settled in the ledger. Click a name for the payslip.' };
+    // The table, with a totals row at the bottom
     const tbl = table(['Name', 'Hours ', 'Gross ', 'PAYE ', 'UIF ', 'Paid early ', 'Pay on payday '], lines, 'No pay in this month');
     tbl.append(h('tfoot', {}, h('tr', {}, cell('Total'), cell(''), cell(R(t.gross), 1), cell(R(t.paye), 1), cell(R(t.uif), 1), cell(R(+t.advances + +t.fees), 1), cell(R(t.netDue), 1))));
+    // Put it together: anything stopping the lock, the table, what to pay SARS and by when,
+    // and the buttons, each only usable at the right step (Lock -> Approve -> Download)
     return [h('section', {}, h('h2', {}, 'Payroll', picker),
       run.blockers.length ? h('div', { class: 'blockers' }, run.blockers.join(' ')) : null, tbl,
       h('div', { class: 'sars' }, h('span', { class: 'muted' }, 'Pay SARS (EMP201) by ' + longDay(s.dueBy) + ':'),
@@ -460,6 +552,7 @@
         h('button', { class: 'primary', disabled: run.status !== 'LOCKED', onclick: () => act(() => api('/api/employer/payroll/' + payrollPeriod + '/approve', { method: 'POST' }), 'Payroll approved') }, 'Approve payroll'),
         h('button', { disabled: run.status !== 'APPROVED', onclick: download }, 'Download bank file')))];
   }
+  // Download the bank file: fetch it, then click a hidden download link
   async function download() {
     try {
       const blob = await (await api('/api/employer/payroll/' + payrollPeriod + '/bank-file')).blob();
@@ -469,8 +562,10 @@
   }
 
   // ---------- settings ----------
+  // The Settings tab
   function settings() {
     const e = dash.employer;
+    // The settings form. The percentage is typed as 50 but sent as 0.5.
     const form = h('form', { class: 'inline', onsubmit: async ev => {
       ev.preventDefault(); const f = new FormData(ev.target);
       await act(() => api('/api/employer/settings', { method: 'POST', body: JSON.stringify({
@@ -486,7 +581,9 @@
     return [section('Settings', 'open shifts and milestones are always paid in full; these apply to early pay', form)];
   }
 
+  // Refresh the page every 8 seconds
   function start() { clearInterval(timer); timer = setInterval(() => render().catch(() => {}), 8000); }
+  // Start: with a key, load the dashboard; without one (or if it fails), show sign-in
   if (key) render(true).then(() => { start(); showPhones(); }).catch(() => showGate()); else showGate();
 })();
 </script>

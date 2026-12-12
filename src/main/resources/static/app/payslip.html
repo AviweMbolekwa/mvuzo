@@ -53,51 +53,69 @@
 </div>
 <main id="out"></main>
 <script>
+// Everything sits inside a function that runs straight away, so its names don't clash with anything else
 (() => {
+  // Read the month and (for an employer) the worker from the address, such as payslip.html?period=2026-11
   const q = new URLSearchParams(location.search);
   const period = q.get('period'), workerId = q.get('worker');
+  // Show money the South African way: R1 234,50
   const nf = new Intl.NumberFormat('en-ZA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const R = v => 'R' + nf.format(Number(v || 0));
+  // Show dates in South African time
   const tz = { timeZone: 'Africa/Johannesburg' };
+  // A date written out in full, such as "30 November 2026"
   const date = d => new Date(d + (d.length === 10 ? 'T12:00:00Z' : '')).toLocaleDateString('en-ZA', { day: 'numeric', month: 'long', year: 'numeric', ...tz });
+  // The part of the page the payslip is drawn into
   const out = document.getElementById('out');
+  // A small helper that builds a piece of the page:
+  // h('td', { class: 'amt' }, 'R50,00') makes <td class="amt">R50,00</td>
   const h = (tag, attrs = {}, ...kids) => {
     const n = document.createElement(tag);
     for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
     for (const c of kids.flat()) if (c != null && c !== false) n.append(c instanceof Node ? c : document.createTextNode(c));
     return n;
   };
+  // The Print button opens the browser's print window
   document.getElementById('print').addEventListener('click', () => window.print());
 
   // A worker opens their own payslip; an employer opens one from the payroll screen
   let url, headers;
   if (workerId) {
+    // Employer: the Back link returns to the dashboard's Payroll tab, and the employer key signs the request
     document.getElementById('back').href = '/#payroll';
     url = '/api/employer/payslips/' + period + '/' + workerId;
     headers = { 'X-Api-Key': sessionStorage.getItem('mvuzo.employerKey') || '' };
   } else {
+    // Worker: the token saved on the phone signs the request
     url = '/api/worker/payslips/' + period;
     headers = { 'Authorization': 'Bearer ' + (localStorage.getItem('mvuzo.workerToken') || '') };
   }
 
+  // Ask the server for the payslip; show a plain message if something goes wrong
   fetch(url, { headers }).then(async r => {
     const p = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(r.status === 401 ? 'Sign in again to see this payslip.' : (p.message || 'Payslip not available.'));
     render(p);
   }).catch(e => out.replaceChildren(h('p', { class: 'error' }, e.message)));
 
+  // One table row per line: the label (with how it was worked out underneath) and the amount
   function rows(lines) {
     return lines.map(l => h('tr', {}, h('td', {}, l.label, l.detail ? h('span', { class: 'detail' }, l.detail) : null), h('td', { class: 'amt' }, R(l.amount))));
   }
 
+  // Draw the payslip
   function render(p) {
+    // The month's name, such as "November 2026", also used as the browser tab's title
     const month = new Date(p.period + '-01T12:00:00Z').toLocaleDateString('en-ZA', { month: 'long', year: 'numeric' });
     document.title = 'Payslip ' + month + ' · ' + p.workerName;
+    // Whether payday has happened
     const paid = p.status === 'APPROVED' ? 'Paid ' + date(p.approvedAt) : 'Payday still to come';
     out.replaceChildren(h('article', { class: 'slip' },
+      // Top: the employer on the left; the month and dates on the right
       h('div', { class: 'head' },
         h('div', {}, h('h1', {}, p.employerName), h('div', { class: 'muted' }, p.employerAddress || 'No address on file')),
         h('div', { class: 'right' }, h('h1', {}, 'Payslip'), h('div', {}, month), h('div', { class: 'muted small' }, date(p.from) + ' to ' + date(p.to)), h('div', { class: 'small' }, paid))),
+      // Who the payslip is for, their rate and their hours
       h('div', { class: 'who' },
         h('div', {}, h('span', {}, 'Employee'), h('b', {}, p.workerName)),
         h('div', {}, h('span', {}, 'Occupation'), h('b', {}, p.occupation)),
@@ -106,15 +124,19 @@
         h('div', {}, h('span', {}, 'Rate'), h('b', {}, R(p.hourlyRate) + ' an hour')),
         h('div', {}, h('span', {}, 'Hours worked'), h('b', {}, p.hoursWorked + ' h, ' + p.shifts + ' shifts')),
         h('div', {}, h('span', {}, 'Of which on Sundays'), h('b', {}, p.sundayHours + ' h'))),
+      // Earnings and deductions side by side, each with its total
       h('div', { class: 'cols' },
         h('div', {}, h('h2', {}, 'Earnings'), h('table', {}, ...rows(p.earnings), h('tr', { class: 'total' }, h('td', {}, 'Gross pay'), h('td', { class: 'amt' }, R(p.gross))))),
         h('div', {}, h('h2', {}, 'Deductions'), h('table', {}, ...rows(p.deductions), h('tr', { class: 'total' }, h('td', {}, 'Total deductions'), h('td', { class: 'amt' }, R(p.totalDeductions)))))),
+      // How the net pay was paid: early payments first, then what came on payday
       h('h2', {}, 'How your pay reached you'),
       h('table', {},
         h('tr', {}, h('td', {}, 'Net pay', h('span', { class: 'detail' }, 'Gross pay less deductions')), h('td', { class: 'amt' }, R(p.netPay))),
         ...p.paidBeforePayday.map(x => h('tr', {}, h('td', {}, x.label, h('span', { class: 'detail' }, new Date(x.at).toLocaleDateString('en-ZA', { day: 'numeric', month: 'short', ...tz }) + ', before payday')), h('td', { class: 'amt' }, R(x.amount)))),
         h('tr', {}, h('td', {}, 'Paid on payday', h('span', { class: 'detail' }, 'Into ' + p.bank)), h('td', { class: 'amt' }, R(p.paidOnPayday)))),
+      // The total that reached the worker this month
       h('div', { class: 'net' }, h('span', {}, 'Total paid to you for ' + month), h('b', {}, R(p.totalPaid))),
+      // What the employer paid on top (UIF, and the skills levy if it applies), and the tax-year totals
       h('div', { class: 'cols' },
         h('div', {}, h('h2', {}, 'Your employer also paid'), h('table', {},
           h('tr', {}, h('td', {}, 'UIF, employer’s 1%'), h('td', { class: 'amt' }, R(p.employerUif))),
@@ -123,6 +145,7 @@
           h('tr', {}, h('td', {}, 'Gross pay', h('span', { class: 'detail' }, p.yearToDate.taxYear)), h('td', { class: 'amt' }, R(p.yearToDate.gross))),
           h('tr', {}, h('td', {}, 'PAYE'), h('td', { class: 'amt' }, R(p.yearToDate.paye))),
           h('tr', {}, h('td', {}, 'UIF'), h('td', { class: 'amt' }, R(p.yearToDate.uif)))))),
+      // Notes at the bottom
       h('div', { class: 'notes' }, ...p.notes.map(n => h('p', {}, n)), h('p', {}, 'Demo payslip from Mvuzo. No real money was paid.'))));
   }
 })();

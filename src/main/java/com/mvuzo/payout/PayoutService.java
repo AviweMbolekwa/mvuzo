@@ -38,23 +38,31 @@ import org.springframework.transaction.support.TransactionTemplate;
  *   <li>MILESTONE: 100% of a worker's share of a verified project milestone, paid from the project's escrow.</li>
  * </ul>
  */
+// A payout's status goes PENDING (sent to the bank) -> SETTLED (arrived) or FAILED (money given back)
 @Service
 public class PayoutService {
     private static final Logger log = LoggerFactory.getLogger(PayoutService.class);
 
+    // What a worker has earned this month and what they can take now.
+    // advanceBase = net pay that early pay can come from; advanceLimit = the employer's share of that (such as 50%);
+    // alreadyTaken = early pay so far (fees included); available = what's left to take; owedAtPayday = still to come
     public record Balance(String period, BigDecimal earnedGross, BigDecimal earnedNet, BigDecimal paidInstantly,
                           BigDecimal advanceBase, BigDecimal limitPct, BigDecimal advanceLimit,
                           BigDecimal alreadyTaken, BigDecimal available, BigDecimal owedAtPayday,
                           BigDecimal fee, BigDecimal minPayout) {}
 
+    // One payout, as the screens show it
     public record Payout(UUID id, UUID workerId, String kind, String period, BigDecimal amount, BigDecimal fee,
                          String status, String providerRef, String failureReason, String product, String recipient,
                          String voucherCode, UUID projectId, Instant createdAt, Instant settledAt) {}
 
+    // A payout, and whether this request was a repeat of one we already had
     public record RequestResult(Payout payout, boolean replayed) {}
 
+    // What we did with a message from the bank: applied it, or ignored it as a repeat
     public enum UpdateOutcome { APPLIED, DUPLICATE }
 
+    // Turns one row of the payout table into a Payout
     private static final RowMapper<Payout> PAYOUT = (rs, i) -> new Payout(
             rs.getObject("id", UUID.class), rs.getObject("worker_id", UUID.class), rs.getString("kind"),
             rs.getString("pay_period"), Money.round(rs.getBigDecimal("amount")), Money.round(rs.getBigDecimal("fee")),
@@ -81,33 +89,42 @@ public class PayoutService {
         this.tx = tx;
     }
 
+    // A worker's balance for this month
     public Balance balance(UUID workerId) {
         Worker worker = directory.worker(workerId);
         return balance(worker, directory.employer(worker.employerId()), Times.period(clock.instant()));
     }
 
+    // Work out a worker's balance for a month
     Balance balance(Worker worker, Employer employer, YearMonth period) {
         String p = period.toString();
         UUID w = worker.id();
+        // Add up this month's shifts (and, separately, the net from open shifts, which are paid in full)
         var shifts = jdbc.queryForMap("""
                 select coalesce(sum(gross), 0) as gross, coalesce(sum(net), 0) as net,
                        coalesce(sum(net) filter (where open_shift_id is not null), 0) as instant_net
                 from work_session where worker_id = ? and pay_period = ?""", w, p);
+        // Add up this month's bonuses and milestones
         var extra = jdbc.queryForMap("""
                 select coalesce(sum(gross), 0) as gross, coalesce(sum(net), 0) as net
                 from extra_earning where worker_id = ? and pay_period = ?""", w, p);
+        // Add up what has already gone out: early pay and essentials (with fees),
+        // and payments made in full (open shifts and milestones). Failed payouts don't count.
         var paid = jdbc.queryForMap("""
                 select coalesce(sum(amount + fee) filter (where kind in ('ADVANCE', 'ESSENTIAL')), 0) as taken,
                        coalesce(sum(amount) filter (where kind in ('BOUNTY', 'MILESTONE')), 0) as instant
                 from payout where worker_id = ? and pay_period = ? and status in ('PENDING', 'SETTLED')""", w, p);
 
+        // Earned this month, before and after deductions
         BigDecimal gross = Money.round(((BigDecimal) shifts.get("gross")).add((BigDecimal) extra.get("gross")));
         BigDecimal net = Money.round(((BigDecimal) shifts.get("net")).add((BigDecimal) extra.get("net")));
         // Bounty shifts and milestone pay are paid in full straight away, so they don't count toward advances
         BigDecimal instantEarned = Money.round(((BigDecimal) shifts.get("instant_net")).add((BigDecimal) extra.get("net")));
+        // Early pay can only come from the rest
         BigDecimal base = net.subtract(instantEarned).max(BigDecimal.ZERO);
         BigDecimal taken = Money.round((BigDecimal) paid.get("taken"));
         BigDecimal instantPaid = Money.round((BigDecimal) paid.get("instant"));
+        // The limit (such as 50% of that, rounded down), what's left of it, and what's still to come on payday
         BigDecimal limit = Money.floor(base.multiply(employer.advanceLimitPct()));
         BigDecimal available = Money.round(limit.subtract(taken).max(BigDecimal.ZERO));
         BigDecimal owed = Money.round(net.subtract(instantPaid).subtract(taken));
@@ -119,22 +136,28 @@ public class PayoutService {
      * An early payout from the advance limit. Sending the same Idempotency-Key again returns the
      * first payout instead of paying twice.
      */
+    // A worker asks for early pay
     @Transactional
     public RequestResult request(UUID workerId, BigDecimal amount, String idempotencyKey) {
+        // Check the request id and the amount
         checkKey(idempotencyKey);
         checkAmount(amount);
         Worker worker = directory.lockWorker(workerId); // one request per worker at a time
+        // Seen this request before? Return the first answer instead of paying twice
         Payout existing = existing(workerId, idempotencyKey, amount);
         if (existing != null) return new RequestResult(existing, true);
 
+        // This month must still be open; work out the worker's balance
         Employer employer = directory.employer(worker.employerId());
         YearMonth period = Times.period(clock.instant());
         assertPeriodOpen(employer.id(), period);
         Balance balance = balance(worker, employer, period);
         BigDecimal value = Money.round(amount);
+        // Not below the employer's minimum
         if (value.compareTo(employer.minPayout()) < 0) {
             throw ApiException.unprocessable("below_minimum", "The smallest payout is R" + employer.minPayout());
         }
+        // The amount plus the fee must fit in what's available
         BigDecimal total = value.add(employer.payoutFee());
         if (total.compareTo(balance.available()) > 0) {
             throw ApiException.unprocessable("insufficient_earned_wages",
@@ -142,7 +165,9 @@ public class PayoutService {
                             balance.available().subtract(employer.payoutFee()).max(BigDecimal.ZERO),
                             employer.payoutFee()));
         }
+        // Save the payout as PENDING
         UUID id = insert(workerId, "ADVANCE", idempotencyKey, period, value, employer.payoutFee(), null, null, null);
+        // In the ledger: the worker is owed less (amount + fee); the amount is on its way; the fee is income
         ledger.post("PAYOUT_REQUESTED", id, worker.fullName() + " early payout R" + value, List.of(
                 debit(Ledger.wagesPayable(workerId), Kind.LIABILITY, total),
                 credit(Ledger.payoutClearing(employer.id()), Kind.LIABILITY, value),
@@ -151,18 +176,22 @@ public class PayoutService {
     }
 
     /** Airtime, data, electricity or groceries from earned wages, with no fee. Settles at once. */
+    // A worker buys an essential from their earned pay
     @Transactional
     public RequestResult buyEssential(UUID workerId, String type, String network, String recipient, BigDecimal amount,
                                       String idempotencyKey) {
+        // Check the request id, the amount, and the product's own rules
         checkKey(idempotencyKey);
         checkAmount(amount);
         Essentials.Product product = essentials.product(type);
         BigDecimal value = Money.round(amount);
         String label = essentials.validate(product, network, recipient, value);
+        // Lock the worker; a repeat of an earlier request returns the first answer
         Worker worker = directory.lockWorker(workerId);
         Payout existing = existing(workerId, idempotencyKey, amount);
         if (existing != null) return new RequestResult(existing, true);
 
+        // This month must still be open, and the amount must fit in what's available (no fee here)
         Employer employer = directory.employer(worker.employerId());
         YearMonth period = Times.period(clock.instant());
         assertPeriodOpen(employer.id(), period);
@@ -170,15 +199,18 @@ public class PayoutService {
             throw ApiException.unprocessable("insufficient_earned_wages",
                     "You can spend up to R" + balance(worker, employer, period).available() + " right now");
         }
+        // Save the purchase, and record it in the ledger like early pay
         String to = recipient == null ? null : recipient.replace(" ", "");
         UUID id = insert(workerId, "ESSENTIAL", idempotencyKey, period, value, Money.ZERO, label, to, null);
         ledger.post("ESSENTIAL_BOUGHT", id, worker.fullName() + " bought " + label + " R" + value, List.of(
                 debit(Ledger.wagesPayable(workerId), Kind.LIABILITY, value),
                 credit(Ledger.payoutClearing(employer.id()), Kind.LIABILITY, value)));
+        // Get the voucher or token code, and mark the purchase as done straight away
         String code = essentials.issue(product);
         jdbc.update("""
                 update payout set status = 'SETTLED', voucher_code = ?, provider_ref = ?, settled_at = ? where id = ?""",
                 code, "voucher_" + id, Times.db(clock.instant()), id);
+        // The money leaves the employer's bank account
         ledger.post("ESSENTIAL_SETTLED", id, label + " issued", List.of(
                 debit(Ledger.payoutClearing(employer.id()), Kind.LIABILITY, value),
                 credit(Ledger.employerBank(employer.id()), Kind.ASSET, value)));
@@ -192,17 +224,22 @@ public class PayoutService {
     @Transactional(propagation = Propagation.MANDATORY)
     public UUID createInstant(Worker worker, BigDecimal amount, String kind, String idempotencyKey, UUID projectId,
                               String memo) {
+        // Nothing to pay
         BigDecimal value = Money.round(amount);
         if (value.signum() <= 0) return null;
         YearMonth period = Times.period(clock.instant());
+        // Save the payout (no fee) and record it in the ledger
         UUID id = insert(worker.id(), kind, idempotencyKey, period, value, Money.ZERO, null, null, projectId);
         ledger.post("PAYOUT_REQUESTED", id, memo, List.of(
                 debit(Ledger.wagesPayable(worker.id()), Kind.LIABILITY, value),
                 credit(Ledger.payoutClearing(worker.employerId()), Kind.LIABILITY, value)));
+        // Send it to the bank once everything is saved
         dispatchAfterCommit(id);
         return id;
     }
 
+    // Wait until the transaction is saved before calling the bank, so we never pay for something
+    // that then fails to save. With no transaction open, send it right away.
     private void dispatchAfterCommit(UUID payoutId) {
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
@@ -218,19 +255,23 @@ public class PayoutService {
 
     /** Hands a committed payout to the bank. The claim update makes sure only one caller sends it. */
     public Payout dispatch(UUID payoutId) {
+        // Mark the payout as being sent. Only one caller can do this; anyone else just gets the payout back.
         int claimed = jdbc.update(
                 "update payout set provider_ref = 'claimed:' || id where id = ? and provider_ref is null and status = 'PENDING'",
                 payoutId);
         if (claimed == 0) {
             return find(payoutId);
         }
+        // Load the payout and the worker's bank details
         Payout p = find(payoutId);
         Worker worker = directory.worker(p.workerId());
         try {
+            // Ask the bank to pay, and keep the bank's reference
             String ref = provider.send(new PayoutProvider.Instruction(p.id(), p.amount(), worker.fullName(),
                     worker.bankName(), worker.accountLast4(), "MVUZO " + p.period()));
             jdbc.update("update payout set provider_ref = ? where id = ?", ref, payoutId);
         } catch (RuntimeException e) {
+            // The bank refused straight away: give the money back
             log.warn("Provider rejected payout {}: {}", payoutId, e.getMessage());
             fail(payoutId, "Provider error: " + e.getMessage());
         }
@@ -240,14 +281,18 @@ public class PayoutService {
     /** Applies a bank webhook. Safe to receive the same event more than once. */
     @Transactional
     public UpdateOutcome applyProviderUpdate(String providerRef, String status, String reason) {
+        // Find and lock the payout the bank is talking about
         Payout p = jdbc.query("select * from payout where provider_ref = ? for update", PAYOUT, providerRef)
                 .stream().findFirst().orElseThrow(() -> ApiException.notFound("Payout"));
+        // Already has that status: the bank sent the same message twice, so ignore it
         if (p.status().equals(status)) {
             return UpdateOutcome.DUPLICATE;
         }
+        // Already finished the other way: that can't change any more
         if (!p.status().equals("PENDING")) {
             throw ApiException.conflict("payout_already_final", "Payout is already " + p.status());
         }
+        // The money arrived: mark it settled, and take it from the right account in the ledger
         if (status.equals("SETTLED")) {
             Worker worker = directory.worker(p.workerId());
             UUID emp = worker.employerId();
@@ -259,6 +304,7 @@ public class PayoutService {
                     + " ****" + worker.accountLast4(), List.of(
                     debit(Ledger.payoutClearing(emp), Kind.LIABILITY, p.amount()),
                     credit(source, Kind.ASSET, p.amount())));
+        // The payment failed: give the money back
         } else {
             reverse(p, reason == null ? "Failed at provider" : reason);
         }
@@ -267,6 +313,7 @@ public class PayoutService {
 
     /** Runs in its own transaction: it is called from dispatch, outside any transaction. */
     public void fail(UUID payoutId, String reason) {
+        // Lock the payout and reverse it, unless it already finished
         tx.executeWithoutResult(status -> {
             Payout p = jdbc.query("select * from payout where id = ? for update", PAYOUT, payoutId).get(0);
             if (p.status().equals("PENDING")) {
@@ -277,8 +324,10 @@ public class PayoutService {
 
     /** The money goes back to what the worker is owed; a failed bounty or milestone is then paid on payday. */
     private void reverse(Payout p, String reason) {
+        // Mark it failed, with the reason
         jdbc.update("update payout set status = 'FAILED', failure_reason = ? where id = ?", reason, p.id());
         UUID employerId = directory.worker(p.workerId()).employerId();
+        // Undo it in the ledger: the worker is owed the amount and the fee again
         List<Ledger.Leg> legs = new ArrayList<>();
         legs.add(debit(Ledger.payoutClearing(employerId), Kind.LIABILITY, p.amount()));
         legs.add(debit(Ledger.feeIncome(employerId), Kind.INCOME, p.fee()));
@@ -286,6 +335,7 @@ public class PayoutService {
         ledger.post("PAYOUT_FAILED", p.id(), "Reversed: " + reason, legs);
     }
 
+    // Save a new payout as PENDING
     private UUID insert(UUID workerId, String kind, String key, YearMonth period, BigDecimal amount, BigDecimal fee,
                         String product, String recipient, UUID projectId) {
         return jdbc.queryForObject("""
@@ -296,6 +346,8 @@ public class PayoutService {
                 Times.db(clock.instant()));
     }
 
+    // A payout this worker already asked for with the same request id.
+    // The same id with a different amount is a mistake, so refuse it.
     private Payout existing(UUID workerId, String key, BigDecimal amount) {
         Payout existing = jdbc.query("select * from payout where worker_id = ? and idempotency_key = ?",
                 PAYOUT, workerId, key).stream().findFirst().orElse(null);
@@ -305,6 +357,7 @@ public class PayoutService {
         return existing;
     }
 
+    // The request id must be there and not too long
     private static void checkKey(String key) {
         if (key == null || key.isBlank() || key.length() > 100) {
             throw ApiException.badRequest("idempotency_key_required",
@@ -312,12 +365,14 @@ public class PayoutService {
         }
     }
 
+    // The amount must be more than 0, with at most 2 decimals (no fractions of a cent)
     private static void checkAmount(BigDecimal amount) {
         if (amount == null || amount.signum() <= 0 || amount.scale() > 2) {
             throw ApiException.badRequest("invalid_amount", "Amount must be a positive rand amount with at most 2 decimals");
         }
     }
 
+    // Once a month's payroll is locked, no more payouts can come from it
     private void assertPeriodOpen(UUID employerId, YearMonth period) {
         Boolean locked = jdbc.queryForObject(
                 "select exists(select 1 from payroll_run where employer_id = ? and pay_period = ?)",
@@ -327,16 +382,19 @@ public class PayoutService {
         }
     }
 
+    // Load one payout (or answer 404 Not Found)
     public Payout find(UUID id) {
         return jdbc.query("select * from payout where id = ?", PAYOUT, id).stream().findFirst()
                 .orElseThrow(() -> ApiException.notFound("Payout"));
     }
 
+    // A worker's most recent payouts
     public List<Payout> forWorker(UUID workerId, int limit) {
         return jdbc.query("select * from payout where worker_id = ? order by created_at desc limit ?",
                 PAYOUT, workerId, limit);
     }
 
+    // The most recent payouts across all of an employer's workers
     public List<Payout> forEmployer(UUID employerId, int limit) {
         return jdbc.query("""
                 select p.* from payout p join worker w on w.id = p.worker_id

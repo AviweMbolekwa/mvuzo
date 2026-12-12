@@ -26,12 +26,16 @@ import org.springframework.stereotype.Service;
 @Service
 public class PayslipService {
 
+    // One line on the payslip: what it is, how it was worked out, and the amount
     public record Line(String label, String detail, BigDecimal amount) {}
 
+    // One payment the worker received before payday
     public record PaidOut(Instant at, String label, BigDecimal amount) {}
 
+    // Totals since the start of the tax year (1 March)
     public record YearToDate(String taxYear, BigDecimal gross, BigDecimal paye, BigDecimal uif) {}
 
+    // Everything printed on one payslip
     public record Payslip(String period, LocalDate from, LocalDate to, String status, Instant approvedAt,
                           String employerName, String employerAddress, String workerName, String occupation,
                           String workerRef, String bank, BigDecimal hourlyRate, BigDecimal hoursWorked,
@@ -41,6 +45,7 @@ public class PayslipService {
                           BigDecimal totalPaid, BigDecimal employerUif, BigDecimal employerSdl, YearToDate yearToDate,
                           List<String> notes) {}
 
+    // One row in the worker's list of payslips
     public record Summary(String period, String status, Instant approvedAt, BigDecimal gross, BigDecimal totalPaid) {}
 
     private final JdbcTemplate jdbc;
@@ -51,6 +56,7 @@ public class PayslipService {
         this.directory = directory;
     }
 
+    // The worker's payslips, newest month first (what was paid = paid on payday + paid early)
     public List<Summary> list(UUID workerId) {
         return jdbc.query("""
                 select r.pay_period, r.status, r.approved_at, l.gross, l.net_due + l.advances as paid
@@ -60,31 +66,38 @@ public class PayslipService {
                 Money.round(rs.getBigDecimal("gross")), Money.round(rs.getBigDecimal("paid"))), workerId);
     }
 
+    // A worker asks for their own payslip
     public Payslip forWorker(UUID workerId, YearMonth period) {
         return build(directory.worker(workerId), period);
     }
 
+    // An employer asks for a worker's payslip (only for their own workers)
     public Payslip forEmployer(UUID employerId, UUID workerId, YearMonth period) {
         return build(directory.workerOf(employerId, workerId), period);
     }
 
+    // Put the payslip together
     private Payslip build(Worker w, YearMonth period) {
         String p = period.toString();
+        // The worker's line from that month's payroll run (no run yet = no payslip)
         Map<String, Object> l = jdbc.queryForList("""
                 select l.*, r.status, r.approved_at, r.sdl as run_sdl
                 from payroll_line l join payroll_run r on r.id = l.run_id
                 where l.worker_id = ? and r.pay_period = ? and r.employer_id = ?""", w.id(), p, w.employerId())
                 .stream().findFirst().orElseThrow(() -> ApiException.notFound("Payslip for " + p));
+        // The employer, for its name and address
         Employer e = directory.employer(w.employerId());
 
         // Earnings, each with how it was worked out
         List<Line> earnings = new ArrayList<>();
+        // Add up ordinary shifts and open shifts separately: their minutes, pay and how many there were
         var ordinary = jdbc.queryForMap("""
                 select coalesce(sum(minutes), 0) as minutes, coalesce(sum(gross), 0) as gross, count(*) as n
                 from work_session where worker_id = ? and pay_period = ? and open_shift_id is null""", w.id(), p);
         var open = jdbc.queryForMap("""
                 select coalesce(sum(minutes), 0) as minutes, coalesce(sum(gross), 0) as gross, count(*) as n
                 from work_session where worker_id = ? and pay_period = ? and open_shift_id is not null""", w.id(), p);
+        // One earnings line for each kind of shift the worker did this month
         int ordinaryMinutes = ((Number) ordinary.get("minutes")).intValue();
         int openMinutes = ((Number) open.get("minutes")).intValue();
         if (ordinaryMinutes > 0) {
@@ -96,12 +109,14 @@ public class PayslipService {
             earnings.add(new Line("Open shifts", n + (n == 1 ? " shift, " : " shifts, ") + hours(openMinutes)
                     + " h at " + rand(w.hourlyRate()) + " an hour", Money.round((BigDecimal) open.get("gross"))));
         }
+        // Open-shift bonuses, as one line
         var bonus = jdbc.queryForMap("""
                 select coalesce(sum(gross), 0) as gross, count(*) as n from extra_earning
                 where worker_id = ? and pay_period = ? and kind = 'SHIFT_BONUS'""", w.id(), p);
         if (((Number) bonus.get("n")).longValue() > 0) {
             earnings.add(new Line("Open-shift bonuses", bonus.get("n") + " paid", Money.round((BigDecimal) bonus.get("gross"))));
         }
+        // One line for each milestone paid this month, named after the milestone and its project
         jdbc.query("""
                 select x.gross, m.name as milestone, pr.name as project from extra_earning x
                 join milestone m on m.id = x.ref_id join project pr on pr.id = m.project_id
@@ -111,6 +126,7 @@ public class PayslipService {
                             Money.round(rs.getBigDecimal("gross"))));
                 }, w.id(), p);
 
+        // The month's final figures from the payroll run
         BigDecimal gross = Money.round((BigDecimal) l.get("gross"));
         BigDecimal paye = Money.round((BigDecimal) l.get("paye_final"));
         BigDecimal uif = Money.round((BigDecimal) l.get("uif"));
@@ -118,14 +134,17 @@ public class PayslipService {
         BigDecimal advances = Money.round((BigDecimal) l.get("advances"));
         BigDecimal due = Money.round((BigDecimal) l.get("net_due"));
 
+        // The deductions, each with what it's for
         List<Line> deductions = new ArrayList<>();
         deductions.add(new Line("Income tax (PAYE)", "Paid to SARS for you", paye));
         deductions.add(new Line("UIF", "Unemployment Insurance Fund, 1% of pay", uif));
         if (fees.signum() > 0) {
             deductions.add(new Line("Early-pay fees", rand(e.payoutFee()) + " for each early payment to your bank", fees));
         }
+        // Total taken off the pay
         BigDecimal totalDeductions = paye.add(uif).add(fees);
 
+        // Every payment that reached the worker before payday, with a plain name for each kind
         List<PaidOut> paid = jdbc.query("""
                 select created_at, kind, product, amount from payout
                 where worker_id = ? and pay_period = ? and status = 'SETTLED' order by created_at""",
@@ -136,19 +155,24 @@ public class PayslipService {
                     default -> "Early pay to your bank";
                 }, Money.round(rs.getBigDecimal("amount"))), w.id(), p);
 
+        // The employer's skills levy on this worker's pay (1%), if the employer pays the levy
         BigDecimal sdl = Money.round((BigDecimal) l.get("run_sdl")).signum() > 0
                 ? Money.round(gross.multiply(PayrollService.SDL_RATE)) : Money.ZERO;
 
+        // Total minutes worked, the run's status, and notes printed at the bottom
         int minutes = ((Number) l.get("minutes")).intValue();
         String status = (String) l.get("status");
         List<String> notes = new ArrayList<>();
         if (status.equals("LOCKED")) notes.add("Payroll is closed for the month but payday hasn't happened yet.");
         notes.add("All hours are paid at the ordinary rate. Mvuzo doesn't calculate overtime, Sunday or public-holiday rates.");
 
+        // Minutes on shifts that started on a Sunday (isodow 7 = Sunday), in South African time
         BigDecimal sunday = jdbc.queryForObject("""
                 select coalesce(sum(minutes), 0) from work_session where worker_id = ? and pay_period = ?
                 and extract(isodow from started_at at time zone 'Africa/Johannesburg') = 7""", BigDecimal.class, w.id(), p);
 
+        // Fill in the payslip. workerRef = the first 8 characters of the worker's id, as a short reference.
+        // Net pay = gross - deductions; total paid = paid early + paid on payday.
         return new Payslip(p, period.atDay(1), period.atEndOfMonth(), status, toInstant(l.get("approved_at")),
                 e.name(), e.address(), w.fullName(), w.occupation(), w.id().toString().substring(0, 8).toUpperCase(),
                 w.bankName() + " ****" + w.accountLast4(), w.hourlyRate(), hours(minutes),
@@ -160,7 +184,9 @@ public class PayslipService {
 
     /** SARS's tax year runs from 1 March to the end of February. */
     private YearToDate yearToDate(UUID workerId, YearMonth period) {
+        // The March that started this tax year (January 2027 belongs to the year that started March 2026)
         YearMonth start = YearMonth.of(period.getMonthValue() >= 3 ? period.getYear() : period.getYear() - 1, 3);
+        // Add up the payroll lines from that March to this month
         var t = jdbc.queryForMap("""
                 select coalesce(sum(l.gross), 0) as gross, coalesce(sum(l.paye_final), 0) as paye,
                        coalesce(sum(l.uif), 0) as uif
@@ -173,16 +199,19 @@ public class PayslipService {
 
     /** Rand the way the apps show it (en-ZA): R1 234,50 */
     private static String rand(BigDecimal amount) {
+        // A comma before the cents and a non-breaking space between thousands
         java.text.DecimalFormatSymbols sym = new java.text.DecimalFormatSymbols();
         sym.setDecimalSeparator(',');
         sym.setGroupingSeparator('\u00a0');
         return "R" + new java.text.DecimalFormat("#,##0.00", sym).format(amount);
     }
 
+    // Minutes as hours with one decimal, such as 450 -> 7.5
     private static BigDecimal hours(int minutes) {
         return BigDecimal.valueOf(minutes).divide(BigDecimal.valueOf(60), 1, RoundingMode.HALF_UP);
     }
 
+    // The database driver can hand back a date in a few forms; turn any of them into an Instant
     private static Instant toInstant(Object value) {
         if (value == null) return null;
         if (value instanceof java.sql.Timestamp t) return t.toInstant();
