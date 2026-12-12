@@ -1,0 +1,42 @@
+spring:
+  application:
+    name: mvuzo
+  profiles:
+    default: dev
+  datasource:
+    url: ${DATABASE_URL:}
+    username: ${DATABASE_USER:}
+    password: ${DATABASE_PASSWORD:}
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+
+server:
+  port: ${PORT:8080}
+
+mvuzo:
+  seed-demo: false
+  storage-dir: data/selfies
+  webhook-secret: ${MVUZO_WEBHOOK_SECRET:dev-only-webhook-secret-change-me}
+  public-base-url: ${MVUZO_PUBLIC_BASE_URL:http://localhost:8080}
+  embedded-db:
+    enabled: false
+    persistent: true
+    data-dir: data/pg
+    port: 54329
+  fake-provider:
+    auto-settle: true
+    delay-ms: 1500
+  uif:
+    rate: 0.01
+    monthly-ceiling: 17712.00
+
+---
+spring:
+  config:
+    activate:
+      on-profile: dev
+mvuzo:
+  seed-demo: true
+  embedded-db:
+    enabled: true
