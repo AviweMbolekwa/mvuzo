@@ -150,5 +150,6 @@ src/main/java/com/mvuzo/
   dev/       demo data
 src/main/resources/db/migration/   schema, ledger triggers
 src/main/resources/static/         employer dashboard, lender page (lender.html), staff page (staff.html)
+                                  theme.css/theme.js: colours, Inter font, light and dark; ui.css/ui.js: sidebar, panels, tables
 src/main/resources/static/app/     worker phone app (installable PWA) and the printable payslip
 ```

@@ -5,27 +5,32 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <link rel="icon" href="/app/icon.svg">
+<link rel="stylesheet" href="/theme.css">
 <link rel="stylesheet" href="/ui.css">
+<script src="/theme.js"></script>
 <title>Mvuzo · Staff</title>
 </head>
 <body>
 <div id="gate" class="gate">
-  <div class="mark" style="font-size:22px">mvuzo<span>.</span></div>
+  <div id="gateBrand"></div>
   <h1>Staff sign-in</h1>
   <p>For checking lenders before they can fund early pay.</p>
-  <form id="form">
+  <form id="form" class="box">
     <label>Staff key <input id="key" type="password" autocomplete="off" required></label>
     <div class="error" id="error" role="alert"></div>
     <button class="primary" type="submit">Sign in</button>
   </form>
 </div>
-<main id="main" hidden></main>
+<div id="app" class="frame" hidden><div class="page"><main id="main"></main></div></div>
 <div class="toast" id="toast" role="status"></div>
 
 <script type="module">
-import { $, date, h, section, table, cell, toast, call } from '/ui.js';
+import { $, date, h, section, table, cell, toast, call, brand, sidebar, markTab, pageHead } from '/ui.js';
 // The key stays in memory only, so closing or reloading the page signs out
 let key = null;
+$('gateBrand').append(brand());
+$('app').prepend(sidebar([['lenders', 'Lenders', 'bank', 'toCheck']], { onSignOut: () => location.reload() }));
+$('whoName').textContent = 'Mvuzo staff'; $('whoRole').textContent = 'Checks lenders'; markTab('lenders');
 const api = (path, body) => call(path, { 'X-Staff-Key': key }, body);
 
 async function render() {
@@ -33,8 +38,10 @@ async function render() {
   // Record a decision, then redraw
   const decide = async (l, status, done) => { try { await api('/api/staff/lenders/' + l.id + '/status', { status }); toast(done); await render(); } catch (e) { toast(e.message); } };
   const pill = { PENDING: ['To check', 'amber'], VERIFIED: ['Verified', ''], SUSPENDED: ['Suspended', 'bad'] };
-  $('gate').hidden = true; $('main').hidden = false;
-  $('main').replaceChildren(section('Lenders', 'find the number on the NCR’s register and match the name before you verify',
+  $('gate').hidden = true; $('app').hidden = false;
+  // How many are waiting to be checked
+  const n = lenders.filter(l => l.status === 'PENDING').length; $('toCheck').textContent = n; $('toCheck').hidden = !n;
+  $('main').replaceChildren(pageHead('Lenders', 'Find the number on the NCR’s register and match the name before you verify.'), section('All lenders', null,
     table(['Name', 'NCR number', 'Email', 'Signed up', 'Status', ' '], lenders.map(l => h('tr', {}, cell(l.name), cell(l.ncrNumber), cell(l.contactEmail), cell(date(l.createdAt)),
       cell(h('span', { class: 'pill ' + pill[l.status][1] }, pill[l.status][0])),
       h('td', { class: 'num' }, l.status !== 'VERIFIED' ? h('button', { class: 'primary', onclick: () => decide(l, 'VERIFIED', l.name + ' can now fund employers') }, 'Verify') : null, ' ',

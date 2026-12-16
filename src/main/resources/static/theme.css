@@ -1,0 +1,29 @@
+/* Colours and type for every Mvuzo page: white panels on a light grey canvas, one cyan accent.
+   Colours are variables, so the dark theme only swaps values. */
+/* Inter by Rasmus Andersson, SIL Open Font License 1.1 (rsms.me/inter) */
+@font-face { font-family: Inter; src: url(/fonts/inter-400.woff2) format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: Inter; src: url(/fonts/inter-500.woff2) format("woff2"); font-weight: 500; font-display: swap; }
+@font-face { font-family: Inter; src: url(/fonts/inter-600.woff2) format("woff2"); font-weight: 600 700; font-display: swap; }
+:root {
+  --canvas: #f4f4f4; --surface: #ffffff; --subtle: #f8f8f8; --line: #e7e7e7; --ink: #1d1d1f; --muted: #6b6b70;
+  /* accent: text and buttons. bright: icons, bars and tinted tiles. */
+  --accent: #0b7d9c; --accent-dark: #086a85; --bright: #13a7cb; --accent-soft: #e5f6fa; --on-accent: #ffffff;
+  /* good, bad and waiting. The -text ones are dark enough to read on their soft backgrounds. */
+  --up: #1f9d45; --up-text: #157235; --up-soft: #e3f4e8;
+  --down: #d8323f; --down-text: #b3232f; --down-soft: #fbe5e7;
+  --wait: #e8a90c; --wait-text: #7a5200; --wait-soft: #fbf0d3;
+  --font: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+}
+.dark {
+  --canvas: #111315; --surface: #1a1d20; --subtle: #202428; --line: #2c3136; --ink: #ececee; --muted: #9a9ea6;
+  --accent: #3cc1e2; --accent-dark: #66d0ea; --bright: #2bb6d8; --accent-soft: #15313a; --on-accent: #06222b;
+  --up: #3cc46a; --up-text: #3cc46a; --up-soft: #173222;
+  --down: #f0606b; --down-text: #f4838c; --down-soft: #3a1c20;
+  --wait: #e8a90c; --wait-text: #f0bf45; --wait-soft: #352a10;
+  color-scheme: dark;
+}
+[hidden] { display: none !important; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--canvas); color: var(--ink); font-family: var(--font); -webkit-font-smoothing: antialiased; font-feature-settings: "cv11", "ss01"; }
+:focus-visible { outline: 2px solid var(--bright); outline-offset: 2px; }

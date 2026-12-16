@@ -5,158 +5,60 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="/app/icon.svg">
 <title>Mvuzo · Employer</title>
-<style>
-  :root {
-    --paper: #f6f5f1; --card: #fffefb; --ink: #1d1f1c; --muted: #6b6e66; --rule: #e3e1da;
-    --accent: #1f5d4c; --accent-soft: #e5efe9; --warn: #9a3b1d; --warn-soft: #f7e9e2; --amber: #8a6410;
-    --mono: ui-monospace, "SF Mono", Menlo, monospace;
-  }
-  [hidden] { display: none !important; }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: var(--paper); color: var(--ink);
-    font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; -webkit-font-smoothing: antialiased; }
-  .num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
-  header { display: flex; align-items: center; gap: 16px; padding: 0 28px; border-bottom: 1px solid var(--rule); background: var(--card); height: 56px; }
-  .mark { font-weight: 650; letter-spacing: -0.01em; }
-  .mark span { color: var(--accent); }
-  .emp { color: var(--muted); }
-  header nav { display: flex; gap: 2px; margin-left: 12px; height: 100%; }
-  header nav a { display: flex; align-items: center; padding: 0 12px; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; }
-  header nav a.on { color: var(--ink); border-bottom-color: var(--accent); }
-  .spacer { flex: 1; }
-  .count { margin-left: 6px; background: var(--warn); color: #fff; font-size: 11px; font-weight: 600; border-radius: 99px; padding: 1px 7px; }
-  .fix { display: grid; grid-template-columns: 1fr auto; gap: 8px 16px; padding: 12px 16px; border-top: 1px solid var(--rule); align-items: start; }
-  .fix:first-of-type { border-top: 0; }
-  .fix .say { background: var(--paper); border-radius: 6px; padding: 6px 9px; margin-top: 6px; font-size: 13px; }
-  .fix form { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
-  a.slip { color: var(--accent); text-decoration: none; }
-  .pill { font-size: 12px; padding: 3px 9px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); white-space: nowrap; }
-  .pill.bad { background: var(--warn-soft); color: var(--warn); }
-  .pill.grey { background: #efeee9; color: var(--muted); }
-  .pill.amber { background: #f6eedb; color: var(--amber); }
-  button { font: inherit; font-size: 13px; border: 1px solid var(--rule); background: var(--card); color: var(--ink);
-    padding: 6px 12px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
-  button:hover { border-color: #c9c6bc; }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-  button.link { border: 0; background: none; color: var(--accent); padding: 0; }
-  button:disabled { opacity: .45; cursor: default; }
-  main { max-width: 1240px; margin: 0 auto; padding: 24px 28px 60px; }
-  .figures { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; background: var(--rule);
-    border: 1px solid var(--rule); border-radius: 10px; overflow: hidden; margin-bottom: 24px; }
-  .figure { background: var(--card); padding: 16px 18px; }
-  .figure .label { color: var(--muted); font-size: 12px; }
-  .figure .value { font-size: 24px; font-weight: 600; margin-top: 4px; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
-  .figure .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
-  .grid { display: grid; grid-template-columns: 1.6fr 1fr; gap: 24px; align-items: start; }
-  section { background: var(--card); border: 1px solid var(--rule); border-radius: 10px; margin-bottom: 24px; }
-  section > h2 { font-size: 13px; font-weight: 600; margin: 0; padding: 12px 16px; border-bottom: 1px solid var(--rule);
-    display: flex; align-items: center; gap: 10px; }
-  section > h2 .hint { font-weight: 400; color: var(--muted); }
-  section > h2 .spacer { flex: 1; }
-  table { width: 100%; border-collapse: collapse; }
-  th { font-size: 12px; font-weight: 500; color: var(--muted); text-align: left; padding: 8px 16px; border-bottom: 1px solid var(--rule); }
-  th.num { text-align: right; }
-  td { padding: 9px 16px; border-bottom: 1px solid var(--rule); vertical-align: top; }
-  td:first-child { white-space: nowrap; }
-  tr:last-child td { border-bottom: 0; }
-  tfoot td { font-weight: 600; border-top: 1px solid var(--rule); }
-  .empty { padding: 16px; color: var(--muted); }
-  .feed { list-style: none; margin: 0; padding: 0; }
-  .feed li { padding: 9px 16px; border-bottom: 1px solid var(--rule); display: grid; grid-template-columns: 52px 1fr; gap: 8px; }
-  .feed li:last-child { border-bottom: 0; }
-  .feed time { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; padding-top: 1px; }
-  .feed time .when { display: block; font-size: 11px; }
-  .more { padding: 8px 16px; border-top: 1px solid var(--rule); }
-  .feed.scroll { max-height: 360px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; border-radius: 0 0 10px 10px; }
-  .feed.scroll li:last-child { border-bottom: 0; }
-  td.small { white-space: nowrap; }
-  .feed .why { color: var(--warn); font-size: 12px; }
-  .feed li.rejected { background: var(--warn-soft); }
-  .status { font-size: 12px; }
-  .SETTLED, .COMPLETED, .RELEASED { color: var(--accent); } .FAILED { color: var(--warn); } .PENDING, .CLAIMED { color: var(--amber); }
-  .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); margin-right: 8px; }
-  .muted { color: var(--muted); }
-  .small { font-size: 12px; }
-  .bar { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--rule); flex-wrap: wrap; }
-  .blockers { color: var(--warn); font-size: 13px; padding: 10px 16px; border-bottom: 1px solid var(--rule); background: var(--warn-soft); }
-  form.inline { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; padding: 14px 16px; }
-  form.inline label, .field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
-  input, select { font: 13px/1.3 inherit; font-family: inherit; padding: 7px 9px; border: 1px solid var(--rule); border-radius: 6px; background: #fff; color: var(--ink); }
-  input[type=checkbox] { padding: 0; }
-  .invite { margin: 0 16px 14px; padding: 12px; border: 1px dashed var(--accent); border-radius: 8px; background: var(--accent-soft); }
-  .invite code { font: 12px var(--mono); word-break: break-all; display: block; margin: 6px 0 8px; color: var(--ink); }
-  .ms { display: grid; grid-template-columns: 1fr auto auto; gap: 12px; align-items: center; padding: 10px 16px; border-top: 1px solid var(--rule); }
-  .checks { display: flex; flex-wrap: wrap; gap: 4px 14px; }
-  .checks label { flex-direction: row; align-items: center; gap: 6px; color: var(--ink); font-size: 13px; }
-  .sars { display: flex; gap: 24px; padding: 12px 16px; border-top: 1px solid var(--rule); flex-wrap: wrap; font-size: 13px; }
-  .sars b { font-variant-numeric: tabular-nums; }
-  button.big { font-size: 15px; padding: 11px 18px; margin: 4px 0 6px; }
-  .gate a { color: var(--accent); }
-  .phones { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 10px 28px; background: var(--accent-soft); border-bottom: 1px solid var(--rule); font-size: 13px; }
-  .phones a { color: var(--accent); background: var(--card); border: 1px solid var(--rule); border-radius: 99px; padding: 4px 12px; text-decoration: none; }
-  .gate { max-width: 460px; margin: 12vh auto; background: var(--card); border: 1px solid var(--rule); border-radius: 12px; padding: 28px; }
-  .gate h1 { font-size: 18px; margin: 0 0 6px; }
-  .gate p { color: var(--muted); margin: 0 0 18px; }
-  .gate input { width: 100%; font: 13px var(--mono); padding: 9px 10px; margin-bottom: 12px; }
-  .error { color: var(--warn); font-size: 13px; min-height: 18px; }
-  .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--ink); color: #fff;
-    padding: 9px 14px; border-radius: 8px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 90vw; }
-  .toast.show { opacity: 1; }
-  @media (max-width: 960px) { .grid { grid-template-columns: 1fr; } .figures { grid-template-columns: repeat(2, 1fr); } header { padding: 0 14px; } header nav a { padding: 0 8px; } .emp { display: none; } }
-</style>
+<link rel="stylesheet" href="/theme.css">
+<link rel="stylesheet" href="/ui.css">
+<script src="/theme.js"></script>
 </head>
 <body>
 
 <div id="gate" class="gate" hidden>
+  <div id="gateBrand"></div>
   <div id="demoIntro" hidden>
-    <div class="mark" style="font-size:22px;margin-bottom:14px">mvuzo<span>.</span></div>
-    <h1>Pay workers for the time they've worked, before payday.</h1>
-    <p>Workers clock in at the site with GPS and a selfie, watch their pay add up after tax, and can take some of it early. The employer posts urgent shifts, pays project milestones and runs month-end payroll with payslips.</p>
-    <button class="primary big" id="demoStart" type="button">Try the demo</button>
-    <div class="error" id="demoError"></div>
-    <p class="small">You get your own made-up company with five workers. No real money moves, and every demo is wiped at 03:00 each night.</p>
-    <p class="small"><a href="https://github.com/AviweMbolekwa/mvuzo" rel="noopener">Source code on GitHub</a> · <button class="link small" id="haveKey" type="button">I have an employer key</button></p>
+    <h1>Pay workers for the time they’ve worked, before payday.</h1>
+    <p>Workers clock in with GPS and a selfie, watch their pay add up after tax, and can take some of it early.</p>
+    <div class="box">
+      <p>You get your own made-up company with five workers. No real money moves, and every demo is wiped at 03:00 each night.</p>
+      <div class="error" id="demoError" role="alert"></div>
+      <button class="primary" id="demoStart" type="button">Try the demo</button>
+    </div>
+    <p class="below"><button class="link" id="haveKey" type="button">I have an employer key</button> · <a href="https://github.com/AviweMbolekwa/mvuzo" rel="noopener">Source code on GitHub</a></p>
   </div>
   <div id="keyBox">
-  <h1>Employer sign-in</h1>
-  <p id="keyHint">Paste your employer key. For the local demo it is in <code>data/demo-credentials.txt</code>.</p>
-  <form id="gateForm">
-    <input id="keyInput" autocomplete="off" spellcheck="false" placeholder="emp_…" aria-label="Employer key">
-    <div class="error" id="gateError"></div>
-    <button class="primary" type="submit">Open dashboard</button>
-  </form>
-  <p class="small" style="margin:18px 0 0"><a href="/lender.html">Lender sign-in</a></p>
+    <h1>Employer sign-in</h1>
+    <p id="keyHint">Paste your employer key. For the local demo it is in <code>data/demo-credentials.txt</code>.</p>
+    <form class="box" id="gateForm">
+      <label>Employer key <input id="keyInput" autocomplete="off" spellcheck="false" placeholder="emp_…"></label>
+      <div class="error" id="gateError" role="alert"></div>
+      <button class="primary" type="submit">Sign in</button>
+    </form>
+    <p class="below"><a href="/lender.html">Lender sign-in</a></p>
   </div>
 </div>
 
-<div id="app" hidden>
-  <header>
-    <div class="mark">mvuzo<span>.</span></div>
-    <nav id="tabs">
-      <a href="#overview" data-tab="overview">Overview</a>
-      <a href="#team" data-tab="team">Team</a>
-      <a href="#fixes" data-tab="fixes">Time fixes<span class="count" id="fixCount" hidden></span></a>
-      <a href="#shifts" data-tab="shifts">Open shifts</a>
-      <a href="#projects" data-tab="projects">Projects</a>
-      <a href="#payroll" data-tab="payroll">Payroll</a>
-      <a href="#funding" data-tab="funding">Funding<span class="count" id="fundingCount" hidden></span></a>
-      <a href="#settings" data-tab="settings">Settings</a>
-    </nav>
-    <div class="spacer"></div>
-    <div class="emp" id="empName"></div>
-    <span class="pill" id="ledgerPill">Ledger</span>
-    <button id="signOut" type="button">Sign out</button>
-  </header>
-  <div class="phones" id="phones" hidden></div>
-  <main id="main"></main>
+<div id="app" class="frame" hidden>
+  <div class="page">
+    <div class="phones" id="phones" hidden></div>
+    <main id="main"></main>
+  </div>
 </div>
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status"></div>
 
-<script>
+<script type="module">
+import { icon, brand, sidebar, markTab, pageHead, fig } from '/ui.js';
 // Everything sits inside a function that runs straight away, so its names don't clash with anything else
 (() => {
   // A short way to find an element by its id: $('main')
   const $ = id => document.getElementById(id);
+  // The menu. The last one on a line is where its red number goes.
+  const ledger = document.createElement('span');
+  $('gateBrand').append(brand());
+  $('app').prepend(sidebar([['overview', 'Overview', 'dashboard'], ['team', 'Team', 'users'], ['fixes', 'Time fixes', 'clock', 'fixCount'], ['shifts', 'Open shifts', 'calendar'],
+    ['projects', 'Projects', 'project'], ['payroll', 'Payroll', 'card'], ['funding', 'Funding', 'bank', 'fundingCount'], ['settings', 'Settings', 'settings']], { onSignOut: () => signOut(), extra: ledger }));
+  // Each page's title and the line under it
+  const TITLES = { overview: ['Overview', 'Who is at work, what they have earned, and what has been paid'], team: ['Team', 'Workers and the sites they clock in at'],
+    fixes: ['Time fixes', 'Time a worker couldn\u2019t record with GPS. Nothing is paid until you approve it.'], shifts: ['Open shifts', 'Urgent shifts, paid in full the moment the worker clocks out'],
+    projects: ['Projects', 'Budgets set aside, paid out as milestones are verified'], payroll: ['Payroll', 'Close the month, then approve it to pay everyone'],
+    funding: ['Funding', 'Who pays for early pay'], settings: ['Settings', 'Early-pay rules and what\u2019s printed on payslips'] };
   // Where the employer key is kept while this browser tab is open
   const KEY = 'mvuzo.employerKey';
   // Show money the South African way: R1 234,50
@@ -264,10 +166,8 @@
     try { await render(true); sessionStorage.setItem(KEY, key); $('keyInput').value = ''; start(); }
     catch { key = null; showGate('That key was not accepted.'); }
   });
-  // The Sign out button
-  $('signOut').addEventListener('click', signOut);
   // Clicking a tab changes the address; redraw for the new tab
-  window.addEventListener('hashchange', () => { tab = location.hash.slice(1) || 'overview'; lastInvite = null; render(true); });
+  window.addEventListener('hashchange', () => { tab = location.hash.slice(1) || 'overview'; lastInvite = null; scrollTo(0, 0); render(true); });
 
   // Load the latest data and draw the open tab. force = redraw even if a form is being filled in.
   async function render(force) {
@@ -281,13 +181,13 @@
     $('fixCount').hidden = !waiting; $('fixCount').textContent = waiting;
     // Show the app with the company's name
     $('gate').hidden = true; $('app').hidden = false;
-    $('empName').textContent = dash.employer.name;
+    $('whoName').textContent = dash.employer.name; $('whoRole').textContent = 'Employer';
     // The ledger check at the top: green when everything adds up to zero, red if not
-    const pill = $('ledgerPill');
-    pill.textContent = dash.ledger.balanced ? 'Ledger balanced' : 'Ledger out by ' + R(dash.ledger.grandTotal);
-    pill.classList.toggle('bad', !dash.ledger.balanced);
-    // Underline the open tab
-    document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === tab));
+    ledger.className = 'ledger-line';
+    ledger.replaceChildren(h('span', { class: 'dot' + (dash.ledger.balanced ? '' : ' bad') }), dash.ledger.balanced ? 'Ledger balanced' : 'Ledger out by ' + R(dash.ledger.grandTotal));
+    // Mark the open tab in the menu
+    if (!TITLES[tab]) tab = 'overview';
+    markTab(tab);
     // The Payroll tab starts on last month
     payrollPeriod = payrollPeriod || dash.previousPeriod;
     // Which function draws which tab
@@ -296,7 +196,7 @@
     if (!force && focused && tab !== 'overview') return; // the background refresh leaves a half-filled form alone
     // Scrolled lists keep their place when the page redraws
     const kept = [...document.querySelectorAll('#main .scroll')].map(el => el.scrollTop);
-    $('main').replaceChildren(...await (views[tab] || overview)());
+    $('main').replaceChildren(pageHead(...TITLES[tab]), ...await views[tab]());
     document.querySelectorAll('#main .scroll').forEach((el, i) => { if (kept[i]) el.scrollTop = kept[i]; });
   }
 
@@ -317,18 +217,18 @@
     return [
       // Four headline figures across the top
       h('div', { class: 'figures' },
-        fig('On site now', dash.onSite.length, dash.sites.map(s => s.name).join(', ')),
-        fig('Earned this month', R(gross), 'gross, verified work'),
-        fig('Paid before payday', R(taken), 'early pay, open shifts, milestones'),
-        fig('Owed at payday', R(owed), 'net pay not yet paid')),
-      // Two columns: workers and payouts on the left, who's on site and clock-ins on the right
+        fig('users', 'On site now', dash.onSite.length, dash.sites.map(s => s.name).join(', ')),
+        fig('clock', 'Earned this month', R(gross), 'gross, verified work'),
+        fig('card', 'Paid before payday', R(taken), 'early pay, open shifts, milestones'),
+        fig('calendar', 'Owed at payday', R(owed), 'net pay not yet paid')),
+      // The workers across the full width; then payouts on the left, who's on site and clock-ins on the right
+      section('Workers', monthName(dash.period) + ' \u00b7 advance limit ' + Math.round(dash.employer.advanceLimitPct * 100) + '% of net',
+            table(['Name', 'Hours ', 'Gross ', 'Net earned ', 'Paid early ', 'Can take now '], rows, 'No workers yet')),
       h('div', { class: 'grid' },
         h('div', {},
-          section('Workers', monthName(dash.period) + ' \u00b7 advance limit ' + Math.round(dash.employer.advanceLimitPct * 100) + '% of net',
-            table(['Name', 'Hours ', 'Gross ', 'Net earned ', 'Paid early ', 'Can take now '], rows, 'No workers yet')),
           // The latest payouts, newest first
           section('Payouts', 'money sent before payday',
-            dash.payouts.length ? h('table', {}, h('thead', {}, h('tr', {}, ...['When', 'Worker', 'For', 'Amount ', 'Status'].map(t =>
+            dash.payouts.length ? h('table', { class: 'tight names' }, h('thead', {}, h('tr', {}, ...['When', 'Worker', 'For', 'Amount ', 'Status'].map(t =>
               h('th', t.endsWith(' ') ? { class: 'num' } : {}, t.trim())))),
               h('tbody', {}, ...firstFew('payouts', dash.payouts).map(x => {
                 const p = x.payout;
@@ -337,7 +237,7 @@
                   h('td', { class: 'muted' }, p.kind === 'ESSENTIAL' ? p.product : kindLabel[p.kind]), cell(R(p.amount), 1),
                   h('td', { class: 'status ' + p.status, title: p.failureReason || '' }, label));
               }))) : h('div', { class: 'empty' }, 'No payouts yet'),
-            moreButton('payouts', dash.payouts, 'bar'))),
+            moreButton('payouts', dash.payouts))),
         h('div', {},
           // Who's clocked in now
           section('On site', oneSite ? 'at ' + oneSite : null, h('ul', { class: 'feed' }, ...(dash.onSite.length ? dash.onSite.map(s =>
@@ -369,8 +269,6 @@
     const d = new Date(iso).toLocaleDateString('en-ZA', { weekday: 'short', day: 'numeric', ...tz });
     return inline ? d + ', ' + time(iso) : h('span', {}, time(iso), h('span', { class: 'when' }, d));
   };
-  // One headline figure: a label, a big value, and a small line underneath
-  const fig = (label, value, sub) => h('div', { class: 'figure' }, h('div', { class: 'label' }, label), h('div', { class: 'value' }, String(value)), h('div', { class: 'sub' }, sub));
 
   // ---------- team ----------
   // The Team tab: add workers, manage them, and add sites
@@ -439,7 +337,7 @@
     const words = { APPROVED: 'Approved', REJECTED: 'Not approved', CANCELLED: 'Not needed (clocked out in the app)' };
     const done = fixes.filter(f => f.status !== 'PENDING').map(f => h('tr', {}, cell(f.workerName), cell(title(f)), cell(when(f)),
       cell(h('span', { class: 'status ' + (f.status === 'APPROVED' ? 'SETTLED' : f.status === 'REJECTED' ? 'FAILED' : '') }, words[f.status])), cell(f.decisionNote && f.status !== 'CANCELLED' ? f.decisionNote : '')));
-    return [section('Waiting for you', 'time a worker couldn\u2019t record with GPS; nothing is paid until you approve it',
+    return [section('Waiting for you', null,
         ...(pending.length ? pending : [h('div', { class: 'empty' }, 'Nothing waiting.')])),
       section('Decided', 'last 31 days', table(['Worker', 'Asked for', 'Time', 'Decision', 'Note'], done, 'Nothing yet'))];
   }
@@ -510,7 +408,7 @@
              h('button', { onclick: () => act(() => api('/api/employer/projects/' + p.id + '/milestones/' + m.id + '/cancel', { method: 'POST' }), 'Milestone cancelled') }, 'Cancel')]
           : h('span', { class: 'status ' + m.status }, { RELEASED: 'Paid', CANCELLED: 'Cancelled', PENDING: 'Waiting' }[m.status]))));
       // The "Add milestone" form (only for active projects). Its amount can't be more than what's not yet allocated.
-      const add = p.status === 'ACTIVE' ? h('form', { class: 'inline', style: 'border-top:1px solid var(--rule)', onsubmit: async e => {
+      const add = p.status === 'ACTIVE' ? h('form', { class: 'inline', style: 'border-top:1px solid var(--line)', onsubmit: async e => {
         e.preventDefault(); const f = new FormData(e.target);
         await act(() => api('/api/employer/projects/' + p.id + '/milestones', { method: 'POST', body: JSON.stringify({ name: f.get('name'), amount: +f.get('amount'), workerIds: f.getAll('w') }) }), 'Milestone added');
       } },
@@ -521,8 +419,9 @@
       // The card: name, status, money figures, and Close project (after an "are you sure?")
       return h('section', {}, h('h2', {}, p.name, h('span', { class: 'pill' + (p.status === 'CLOSED' ? ' grey' : '') }, p.status === 'ACTIVE' ? 'Active' : 'Closed'),
           h('span', { class: 'spacer' }),
-          h('span', { class: 'hint num' }, 'Budget ' + R(p.budget) + ' · paid ' + R(p.released) + ' · still set aside ' + R(p.escrowBalance) + ' · not yet allocated ' + R(p.unallocated)),
           p.status === 'ACTIVE' ? h('button', { onclick: () => confirm('Close ' + p.name + '? ' + R(p.escrowBalance) + ' goes back to your account and unpaid milestones are cancelled.') && act(() => api('/api/employer/projects/' + p.id + '/close', { method: 'POST' }), 'Project closed') }, 'Close project') : null),
+        h('div', { class: 'facts' }, h('span', {}, 'Budget ', h('b', {}, R(p.budget))), h('span', {}, 'Paid ', h('b', {}, R(p.released))),
+          h('span', {}, 'Still set aside ', h('b', {}, R(p.escrowBalance))), h('span', {}, 'Not yet allocated ', h('b', {}, R(p.unallocated)))),
         ...(ms.length ? ms : [h('div', { class: 'empty' }, 'No milestones yet')]), add);
     });
     return [section('New project', 'the budget is set aside; verified milestones are paid straight from it', create), ...cards];
@@ -550,9 +449,9 @@
     tbl.append(h('tfoot', {}, h('tr', {}, cell('Total'), cell(''), cell(R(t.gross), 1), cell(R(t.paye), 1), cell(R(t.uif), 1), cell(R(+t.advances + +t.fees), 1), cell(R(t.netDue), 1))));
     // Put it together: anything stopping the lock, the table, what to pay SARS and by when,
     // and the buttons, each only usable at the right step (Lock -> Approve -> Download)
-    return [h('section', {}, h('h2', {}, 'Payroll', picker),
+    return [h('section', {}, h('h2', {}, 'Month', picker),
       run.blockers.length ? h('div', { class: 'blockers' }, run.blockers.join(' ')) : null, tbl,
-      h('div', { class: 'sars' }, h('span', { class: 'muted' }, 'Pay SARS (EMP201) by ' + longDay(s.dueBy) + ':'),
+      h('div', { class: 'facts' }, h('span', { class: 'muted' }, 'Pay SARS (EMP201) by ' + longDay(s.dueBy) + ':'),
         h('span', {}, 'PAYE ', h('b', {}, R(s.paye))), h('span', {}, 'UIF ', h('b', {}, R(s.uif))), h('span', {}, 'SDL ', h('b', {}, R(s.sdl))),
         h('span', {}, 'Total ', h('b', {}, R(s.total)))),
       h('div', { class: 'bar' }, h('span', { class: 'muted' }, words[run.status]), h('span', { class: 'spacer' }),
@@ -585,12 +484,12 @@
     // Who pays now, with the way to change it
     const now = current ? section('Early pay is funded by ' + current.facility.lenderName, 'NCR number ' + current.facility.lenderNcrNumber,
         why ? h('div', { class: 'blockers' }, why) : null,
-        h('div', { class: 'sars' }, h('span', {}, 'You owe in total ', h('b', {}, R(money.agreements.reduce((t, a) => t + +a.owed, 0)))), h('span', {}, 'Left of the ' + R(current.facility.limit) + ' limit ', h('b', {}, R(current.room))),
+        h('div', { class: 'facts' }, h('span', {}, 'You owe in total ', h('b', {}, R(money.agreements.reduce((t, a) => t + +a.owed, 0)))), h('span', {}, 'Left of the ' + R(current.facility.limit) + ' limit ', h('b', {}, R(current.room))),
           h('span', {}, 'Workers pay ', h('b', {}, R(current.facility.fee)), ' a payout'), h('span', {}, 'Repay by the ', h('b', {}, nth(current.facility.repayDay)), ' of the next month')),
         h('div', { class: 'bar' }, h('span', { class: 'muted' }, 'Approving payroll sends the lender its money. Open shifts, milestones and essentials still come from your own account.'), h('span', { class: 'spacer' }),
           h('button', { onclick: () => confirm('End the agreement with ' + current.facility.lenderName + '? New early pay comes from your own account. You still owe ' + R(current.owed) + '.') && post('end', {}, 'Agreement ended. You fund early pay again.') }, 'End agreement')))
       : section('You fund early pay', 'payouts come from your own account',
-        h('div', { class: 'bar', style: 'border-top:0' }, h('span', { style: 'max-width:640px' }, money.seeking
+        h('div', { class: 'bar' }, h('span', { style: 'flex:1 1 420px' }, money.seeking
             ? 'Verified lenders can see your company name, number of workers, monthly payroll totals and repayment record. They never see a worker\u2019s name.'
             : 'A lender can pay for early pay instead, and you repay it on payday. If you agree, verified lenders see your company name, number of workers, monthly payroll totals and repayment record. They never see a worker\u2019s name.'),
           h('span', { class: 'spacer' }),
@@ -606,7 +505,7 @@
     // What was borrowed each month, from every lender so far
     const months = money.agreements.flatMap(a => a.months.map(m => ({ ...m, f: a.facility }))).sort((x, y) => y.period.localeCompare(x.period));
     const owed = money.agreements.length ? section('Repayments', 'early pay plus the lender\u2019s fees',
-      table(['Month', 'Lender', 'Payouts ', 'Paid to workers ', 'Fees ', 'To repay ', 'By', 'Status', ' '], months.map(m => h('tr', {}, cell(monthName(m.period)), cell(m.f.lenderName), cell(String(m.payouts), 1), cell(R(m.paidOut), 1), cell(R(m.fees), 1), cell(R(m.total), 1), cell(onDay(m.dueOn)),
+      table(['Month', 'Lender', 'Payouts ', 'Paid to workers ', 'Fees ', 'To repay ', 'By', 'Status', ' '], months.map(m => h('tr', {}, cell(monthName(m.period)), cell(m.f.lenderName), cell(String(m.payouts), 1), cell(R(m.paidOut), 1), cell(R(m.fees), 1), cell(R(m.total), 1), cell(onDay(m.dueOn).replaceAll(' ', '\u00a0')),
         cell(h('span', { class: 'pill ' + words[m.state][1] }, words[m.state][0])),
         h('td', { class: 'num' }, m.state === 'DUE' || m.state === 'LATE' ? h('button', { class: m.state === 'LATE' ? 'primary' : '', onclick: () => post('repayments', { facilityId: m.f.id, period: m.period }, 'Repayment sent to ' + m.f.lenderName) }, 'Pay now') : null))), 'No early pay has been funded by a lender yet')) : null;
     return [now, offers, owed].filter(Boolean);
@@ -622,14 +521,14 @@
       await act(() => api('/api/employer/settings', { method: 'POST', body: JSON.stringify({
         advanceLimitPct: +f.get('pct') / 100, payoutFee: +f.get('fee'), minPayout: +f.get('min'), sdlLiable: f.get('sdl') === 'on', address: f.get('address') }) }), 'Settings saved');
     } },
-      h('label', { style: 'flex-basis:100%' }, 'Business address, printed on payslips', h('input', { name: 'address', value: e.address || '', style: 'max-width:520px' })),
+      h('label', { class: 'wide' }, 'Business address, printed on payslips', h('input', { name: 'address', value: e.address || '' })),
       h('label', {}, 'Workers can take up to (% of net earned)', h('input', { name: 'pct', type: 'number', min: 0, max: 100, value: Math.round(e.advanceLimitPct * 100), style: 'width:120px' })),
       h('label', {}, 'Fee per early payout you fund (R)', h('input', { name: 'fee', type: 'number', min: 0, max: 100, step: '0.01', value: e.payoutFee, style: 'width:120px' })),
       h('label', {}, 'Smallest payout (R)', h('input', { name: 'min', type: 'number', min: 1, step: '0.01', value: e.minPayout, style: 'width:120px' })),
-      h('label', { class: 'field', style: 'flex-direction:row;align-items:center;gap:8px;color:var(--ink);font-size:13px;padding-bottom:8px' },
+      h('label', { class: 'tick' },
         h('input', { type: 'checkbox', name: 'sdl', checked: e.sdlLiable }), 'We pay SDL (annual payroll over R500,000)'),
       h('button', { class: 'primary', type: 'submit' }, 'Save'));
-    return [section('Settings', 'open shifts and milestones are always paid in full; these apply to early pay', form)];
+    return [section('Early pay', 'open shifts and milestones are always paid in full; these apply to early pay', form)];
   }
 
   // Refresh the page every 8 seconds

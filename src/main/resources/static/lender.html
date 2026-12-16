@@ -5,25 +5,20 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <link rel="icon" href="/app/icon.svg">
+<link rel="stylesheet" href="/theme.css">
 <link rel="stylesheet" href="/ui.css">
+<script src="/theme.js"></script>
 <title>Mvuzo · Lender</title>
 </head>
 <body>
 <div id="gate" class="gate" hidden></div>
-<div id="app" hidden>
-  <header>
-    <div class="mark">mvuzo<span>.</span></div>
-    <div id="name"></div>
-    <span class="pill" id="status"></span>
-    <div class="spacer"></div>
-    <button id="signOut" type="button">Sign out</button>
-  </header>
-  <main id="main"></main>
+<div id="app" class="frame" hidden>
+  <div class="page"><main id="main"></main></div>
 </div>
 <div class="toast" id="toast" role="status"></div>
 
 <script type="module">
-import { $, R, day, month, h, section, table, cell, fig, toast, call } from '/ui.js';
+import { $, R, day, month, h, section, table, cell, fig, toast, call, brand, sidebar, markTab, pageHead } from '/ui.js';
 
 // The lender's key is kept only while this browser tab is open
 const KEY = 'mvuzo.lenderKey';
@@ -37,12 +32,13 @@ const api = (path, body) => call(path, { 'X-Lender-Key': key }, body);
 
 // ---------- signing in and signing up ----------
 function signOut() { sessionStorage.removeItem(KEY); key = null; clearInterval(timer); showSignIn(); }
-$('signOut').addEventListener('click', signOut);
+$('app').prepend(sidebar([['agreements', 'Agreements', 'bank'], ['employers', 'Find employers', 'search', 'waiting']], { onSignOut: signOut }));
+addEventListener('hashchange', () => { scrollTo(0, 0); if (!$('app').hidden) render(true).catch(e => toast(e.message)); });
 
 // Show one of the start screens
 function gate(...kids) {
   $('app').hidden = true; $('gate').hidden = false;
-  $('gate').replaceChildren(h('div', { class: 'mark', style: 'font-size:22px' }, 'mvuzo', h('span', {}, '.')), ...kids);
+  $('gate').replaceChildren(brand(), ...kids);
 }
 
 // The sign-in screen, with a way to open an account where that's allowed
@@ -50,12 +46,12 @@ async function showSignIn(problem) {
   const input = h('input', { name: 'key', autocomplete: 'off', spellcheck: 'false', placeholder: 'lnd_…', required: true });
   const error = h('div', { class: 'error', role: 'alert' }, problem || '');
   gate(h('h1', {}, 'Lender sign-in'), h('p', {}, 'Paste the key you got when you opened your account.'),
-    h('form', { onsubmit: async e => {
+    h('form', { class: 'box', onsubmit: async e => {
       e.preventDefault(); key = input.value.trim();
       try { await render(true); sessionStorage.setItem(KEY, key); start(); } catch (x) { key = null; error.textContent = x.status === 401 ? 'That key wasn’t accepted.' : x.message; }
     } }, h('label', {}, 'Lender key', input), error, h('button', { class: 'primary', type: 'submit' }, 'Sign in')));
   const info = await call('/api/lenders').catch(() => ({}));
-  if (info.signUpOpen) $('gate').append(h('p', { class: 'alt' }, 'New here? ', h('button', { class: 'link', type: 'button', onclick: showSignUp }, 'Open a lender account')));
+  if (info.signUpOpen) $('gate').append(h('p', { class: 'below' }, 'New here? ', h('button', { class: 'link', type: 'button', onclick: showSignUp }, 'Open a lender account')));
 }
 
 // The sign-up form
@@ -63,7 +59,7 @@ function showSignUp() {
   const error = h('div', { class: 'error', role: 'alert' });
   gate(h('h1', {}, 'Open a lender account'),
     h('p', {}, 'For credit providers registered with the National Credit Regulator. We check your registration before you can fund anyone.'),
-    h('form', { onsubmit: async e => {
+    h('form', { class: 'box', onsubmit: async e => {
       e.preventDefault(); const f = new FormData(e.target);
       try {
         const r = await call('/api/lenders/sign-up', {}, { name: f.get('name'), ncrNumber: f.get('ncr'), contactEmail: f.get('email') });
@@ -74,14 +70,14 @@ function showSignUp() {
       h('label', {}, 'NCR registration number', h('input', { name: 'ncr', required: true, placeholder: 'NCRCP12345' })),
       h('label', {}, 'Email', h('input', { name: 'email', type: 'email', required: true, autocomplete: 'email' })),
       error, h('button', { class: 'primary', type: 'submit' }, 'Open account')),
-    h('p', { class: 'alt' }, h('button', { class: 'link', type: 'button', onclick: () => showSignIn() }, 'I already have a key')));
+    h('p', { class: 'below' }, h('button', { class: 'link', type: 'button', onclick: () => showSignIn() }, 'I already have a key')));
 }
 
 // Right after signing up: the key, shown this once
 function showNewKey(newKey) {
   gate(h('h1', {}, 'Save your key'), h('p', {}, 'This is how you sign in. We can’t show it again, so keep it in your password manager.'),
-    h('code', { class: 'key' }, newKey),
-    h('form', { onsubmit: e => { e.preventDefault(); key = newKey; sessionStorage.setItem(KEY, key); render(true).then(start); } },
+    h('form', { class: 'box', onsubmit: e => { e.preventDefault(); key = newKey; sessionStorage.setItem(KEY, key); render(true).then(start); } },
+      h('code', { class: 'key' }, newKey),
       h('button', { type: 'button', onclick: () => navigator.clipboard.writeText(newKey).then(() => toast('Key copied')) }, 'Copy key'),
       h('button', { class: 'primary', type: 'submit' }, 'I’ve saved it')));
 }
@@ -94,9 +90,12 @@ async function render(force) {
   let d;
   try { d = await api('/api/lender/dashboard'); } catch (e) { if (e.status === 401 && sessionStorage.getItem(KEY)) { signOut(); return; } throw e; }
   $('gate').hidden = true; $('app').hidden = false;
-  $('name').textContent = d.lender.name;
-  const status = { PENDING: ['Being checked', 'pill amber'], VERIFIED: ['Verified', 'pill'], SUSPENDED: ['Suspended', 'pill bad'] }[d.lender.status];
-  $('status').textContent = status[0]; $('status').className = status[1];
+  $('whoName').textContent = d.lender.name;
+  $('whoRole').textContent = { PENDING: 'Lender, being checked', VERIFIED: 'Verified lender', SUSPENDED: 'Lender, suspended' }[d.lender.status];
+  // The page that's open, and a red number on the menu for employers with no offer yet
+  const tab = location.hash === '#employers' ? 'employers' : 'agreements'; markTab(tab);
+  const waiting = d.lender.status === 'VERIFIED' ? d.applicants.filter(a => !a.offered).length : 0;
+  $('waiting').textContent = waiting; $('waiting').hidden = !waiting;
   // The background refresh leaves a half-filled offer alone
   if (!force && document.activeElement && document.activeElement.closest('main form')) return;
 
@@ -104,20 +103,23 @@ async function render(force) {
   const months = d.agreements.flatMap(a => a.months);
   const sum = (list, field) => list.reduce((t, x) => t + Number(x[field]), 0);
   const late = months.filter(m => m.state === 'LATE'), repaid = months.filter(m => m.state === 'REPAID');
-  $('main').replaceChildren(...[
-    d.lender.status === 'PENDING' ? h('div', { class: 'notice' }, 'We’re checking ' + d.lender.ncrNumber + ' on the National Credit Regulator’s register. You can make offers once that’s done.') : null,
-    d.lender.status === 'SUSPENDED' ? h('div', { class: 'notice bad' }, 'Your account is suspended. No new early pay is funded from it. Money already owed to you is still shown here.') : null,
+  const notices = [
+    d.lender.status === 'PENDING' ? h('div', { class: 'notice wait' }, 'We’re checking ' + d.lender.ncrNumber + ' on the National Credit Regulator’s register. You can make offers once that’s done.') : null,
+    d.lender.status === 'SUSPENDED' ? h('div', { class: 'notice' }, 'Your account is suspended. No new early pay is funded from it. Money already owed to you is still shown here.') : null];
+  const money = [pageHead('Agreements', 'Early pay you fund, and what’s owed back to you'), ...notices,
     h('div', { class: 'figures' },
-      fig('Owed to you now', R(sum(d.agreements, 'owed')), 'early pay and fees, including payouts on their way'),
-      fig('Late', R(sum(late, 'total')), late.length ? 'new payouts are stopped' : 'nothing is late'),
-      fig('Repaid to you', R(sum(repaid, 'total')), repaid.length + (repaid.length === 1 ? ' month' : ' months')),
-      fig('Fees', R(sum(months, 'fees')), 'on payouts that arrived')),
-    ...d.agreements.map(agreement),
+      fig('bank', 'Owed to you now', R(sum(d.agreements, 'owed')), 'early pay and fees, including payouts on their way'),
+      fig('incident', 'Late', R(sum(late, 'total')), late.length ? 'new payouts are stopped' : 'nothing is late'),
+      fig('check', 'Repaid to you', R(sum(repaid, 'total')), repaid.length + (repaid.length === 1 ? ' month' : ' months')),
+      fig('card', 'Fees', R(sum(months, 'fees')), 'on payouts that arrived')),
+    ...(d.agreements.length ? d.agreements.map(agreement) : [section('No agreements yet', null, h('div', { class: 'empty' }, 'When an employer accepts your offer, it shows here.'))])];
+  const find = [pageHead('Find employers', 'Totals only. Workers are never named.'), ...notices,
     d.offers.length ? section('Offers waiting for an answer', null, table(['Employer', 'Limit ', 'Fee per payout ', 'Repaid by', ''],
       d.offers.map(o => h('tr', {}, cell(o.employerName), cell(R(o.limit), 1), cell(R(o.fee), 1), cell(nth(o.repayDay) + ' of the next month'),
         h('td', { class: 'num' }, h('button', { onclick: () => act(() => api('/api/lender/offers/' + o.id + '/withdraw', {}), 'Offer withdrawn') }, 'Withdraw')))), '')) : null,
-    d.lender.status === 'VERIFIED' ? section('Employers looking for a lender', 'totals only; workers are never named',
-      ...(d.applicants.length ? d.applicants.map(applicant) : [h('div', { class: 'empty' }, 'Nobody is looking right now.')])) : null,
+    d.lender.status === 'VERIFIED' ? section('Looking for a lender', null,
+      ...(d.applicants.length ? d.applicants.map(applicant) : [h('div', { class: 'empty' }, 'Nobody is looking right now.')])) : null];
+  $('main').replaceChildren(...[...(tab === 'employers' ? find : money),
     h('p', { class: 'muted small' }, 'Payouts go straight from your account to the worker, and repayments straight from the employer to you. Mvuzo never holds the money. In this version all payments are simulated.')
   ].filter(Boolean));
 }
