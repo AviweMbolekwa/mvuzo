@@ -10,6 +10,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -33,7 +34,7 @@ public class SimplePayClient {
         public String fullName() { return (firstName + " " + lastName).trim(); }
     }
 
-    // One payslip in an employee's list. working = SimplePay is still busy calculating it.
+    // One payslip in an employee's list. working = SimplePay hasn't worked out its latest figures.
     public record Slip(long id, LocalDate date, boolean special, boolean finalised, boolean working) {}
 
     // The figures on one payslip
@@ -102,6 +103,29 @@ public class SimplePayClient {
                 amount(s.path("deduction"), "uif_self"), amount(s.path("grand_total"), "nett_pay"));
     }
 
+    // Enter the hours worked on Sundays and public holidays, date by date. Dates sent before are replaced.
+    // Returns SimplePay's reason if it refuses, or null when it worked.
+    public String sendDays(long payslipId, Map<LocalDate, String> sundays, Map<LocalDate, String> holidays) {
+        // SimplePay calls them "hours" on a Sunday and "normal_hours" on a public holiday
+        Map<String, Map<String, String>> days = new TreeMap<>();
+        sundays.forEach((day, hours) -> days.put(day.toString(), Map.of("hours", hours)));
+        holidays.forEach((day, hours) -> days.put(day.toString(), Map.of("normal_hours", hours)));
+        try {
+            call(() -> http.post().uri("/payslips/" + payslipId + "/calculations")
+                    .header("Authorization", props.apiKey()).contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("calc_type", "basic_salary", "calculation_details", Map.of("inputs_by_day", days)))
+                    .retrieve().body(JsonNode.class));
+            return null;
+        } catch (Refused e) {
+            return e.getMessage();
+        }
+    }
+
+    // SimplePay understood the request but said no to what's in it
+    private static class Refused extends ApiException {
+        Refused(String reason) { super(HttpStatus.BAD_GATEWAY, "simplepay", reason); }
+    }
+
     // Send a batch of changes; SimplePay answers for each one separately
     public List<Answer> send(long companyId, List<Change> changes) {
         // Put the changes in the shape SimplePay asks for
@@ -117,7 +141,7 @@ public class SimplePayClient {
                 .body(Map.of("entities", entities)).retrieve().body(JsonNode.class));
         List<Answer> out = new ArrayList<>();
         for (JsonNode a : body) {
-            // "success" comes back as the text "true", not a real true
+            // Their documentation shows "success" as text and the real answer is true or false; this reads both
             boolean ok = a.path("success").asText().equals("true");
             out.add(new Answer(a.path("id").asLong(), a.hasNonNull("payslip_id") ? a.path("payslip_id").asLong() : null,
                     ok ? null : problem(a)));
@@ -157,6 +181,11 @@ public class SimplePayClient {
         } catch (RestClientResponseException e) {
             // Log the status only: the answer can hold names and pay
             int status = e.getStatusCode().value();
+            // 400 = a field it doesn't accept, with the reason in the answer
+            if (status == 400) {
+                JsonNode answer = e.getResponseBodyAs(JsonNode.class);
+                throw new Refused(answer == null ? "SimplePay refused it" : answer.path("message").asText("SimplePay refused it"));
+            }
             log.warn("SimplePay answered {}", status);
             throw down(switch (status) {
                 case 401, 403 -> "SimplePay did not accept the key. Check it in SimplePay under Manage Users.";

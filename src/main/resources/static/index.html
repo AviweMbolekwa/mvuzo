@@ -486,7 +486,7 @@ import { icon, brand, sidebar, markTab, pageHead, fig } from '/ui.js';
       table(['Name', 'Payslip', 'Gross ', 'PAYE ', 'UIF ', 'Pay on payday ', 'Difference '], rows.map(r => h('tr', {},
         h('td', { class: 'note' }, r.workerName, r.problem ? h('div', { class: 'muted small' }, r.problem) : null), cell(state(r)),
         both(r, 'gross'), both(r, 'paye'), both(r, 'uif'), both(r, 'netPay'), cell(diff(r), 1))), 'Lock the month to send it to SimplePay'),
-      h('div', { class: 'bar' }, h('span', { class: 'muted', style: 'flex:1 1 420px' }, 'SimplePay does the final tax, payslips and SARS files. It pays Sunday hours at the Sunday rate, which Mvuzo doesn\u2019t. Finalise the payslips in SimplePay once the figures look right.'), h('span', { class: 'spacer' }),
+      h('div', { class: 'bar' }, h('span', { class: 'muted', style: 'flex:1 1 420px' }, 'SimplePay does the final tax, payslips and SARS files. It pays Sundays and public holidays at their higher rates, and pays holidays not worked, which Mvuzo doesn\u2019t. Finalise the payslips in SimplePay once the figures look right.'), h('span', { class: 'spacer' }),
         h('button', { class: sent ? '' : 'primary', disabled: !rows.length, onclick: ev => waiting(ev, 'Sending\u2026', () => go('send', 'Done. Check each name in the list.')) }, sent ? 'Send again' : 'Send to SimplePay'),
         h('button', { class: sent ? 'primary' : '', disabled: !sent, onclick: ev => waiting(ev, 'Fetching\u2026', () => go('read', 'Figures fetched from SimplePay')) }, 'Get SimplePay\u2019s figures')));
   }

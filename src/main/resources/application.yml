@@ -43,6 +43,8 @@ mvuzo:
   simplepay:
     base-url: https://api.payroll.simplepay.cloud/v1
     api-key: ${MVUZO_SIMPLEPAY_KEY:}
+    # Extra public holidays the President declared (4 November 2026: local government elections)
+    declared-holidays: 2026-11-04
   public-demo:
     enabled: false
     per-visitor-per-hour: 5

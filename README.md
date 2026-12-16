@@ -128,12 +128,13 @@ Employer endpoints take `X-Api-Key`. Worker endpoints take `Authorization: Beare
 
 ## SimplePay
 
-SimplePay can do the final payroll: tax, payslips and SARS files. Mvuzo sends each locked month's hours, Sunday hours, hourly rate, bonuses and what was already paid early (as a repayment of advance), then shows SimplePay's gross, PAYE, UIF and net pay under its own.
+SimplePay can do the final payroll: tax, payslips and SARS files. Mvuzo sends each locked month's hours, hourly rate, bonuses and what was already paid early (as a repayment of advance), then shows SimplePay's gross, PAYE, UIF and net pay under its own.
 
 - **Switching it on:** put an API key from SimplePay (Manage Users, then Add API User) in `MVUZO_SIMPLEPAY_KEY`, or in `~/.config/mvuzo/simplepay.key` when using `run.sh`. Without a key the feature is hidden.
 - **One key, one employer:** the server holds a single key, so only one employer on it can connect.
 - **Monthly pay only:** an employee's SimplePay payslip must end on the last day of the month.
-- **Sunday hours:** SimplePay pays them at the Sunday rate and Mvuzo doesn't, so the two can differ.
+- **Sundays and public holidays:** their hours are sent date by date. SimplePay pays them at higher rates, and also pays hourly workers for public holidays they didn't work. Mvuzo does neither, so the two can differ. Public holidays follow the Public Holidays Act; extra ones the President declares go in `mvuzo.simplepay.declared-holidays`.
+- **Hourly pay:** sending sets the person to hourly paid in SimplePay, at their Mvuzo rate.
 - **Finalising** is a click inside SimplePay; its API documentation has no call for it. A finalised payslip is never changed.
 
 ## What's simulated

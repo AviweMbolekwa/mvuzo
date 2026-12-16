@@ -158,8 +158,10 @@ class SimplePayTest {
         assertThat(simplePay.regular.get(1L)).containsEntry("calc.basic_salary.hourly_paid", "true")
                 .containsEntry("calc.basic_salary.normal_rate_input", "40.00");
         assertThat(simplePay.onSlip.get(1001L)).containsEntry("calc.basic_salary.normal_hours_input", "9.0000")
-                .containsEntry("calc.basic_salary.sunday_hours_input", "5.0000")
                 .containsEntry("calc.repayment_of_advance.amount", "110.00");
+        // The Sunday goes in by its date. Sipho worked no Sunday, so nothing is sent for him.
+        assertThat(simplePay.byDay.get(1001L).toString()).isEqualTo("{\"2026-11-15\":{\"hours\":\"5.0000\"}}");
+        assertThat(simplePay.byDay).doesNotContainKey(1002L);
         // Sipho took nothing early, so nothing is added to his payslip for it
         assertThat(simplePay.onSlip.get(1002L)).doesNotContainKey("calc.repayment_of_advance.amount")
                 .doesNotContainKey("calc.extra_pay.amount");
@@ -176,6 +178,22 @@ class SimplePayTest {
         // Ask for the money, hand it to the pretend bank, and let the bank say it arrived
         var p = payouts.request(w.id(), new BigDecimal(amount), UUID.randomUUID().toString()).payout();
         payouts.applyProviderUpdate(payouts.dispatch(p.id()).providerRef(), "SETTLED", null);
+    }
+
+    @Test
+    // Election day (4 November 2026, declared by the President) is sent as a public holiday, not as ordinary hours
+    void publicHolidayHoursGoInByDate() {
+        shift(sipho, Instant.parse("2026-11-04T05:00:00Z"), 6);
+        shift(sipho, SATURDAY, 8);
+        connectAndLock();
+        service.send(employerId, NOVEMBER);
+        assertThat(simplePay.onSlip.get(1002L)).containsEntry("calc.basic_salary.normal_hours_input", "8.0000");
+        assertThat(simplePay.byDay.get(1002L).toString()).isEqualTo("{\"2026-11-04\":{\"normal_hours\":\"6.0000\"}}");
+
+        // If SimplePay refuses those hours, the worker isn't shown as sent
+        simplePay.refuseDays = true;
+        jdbc.update("delete from simplepay_slip");
+        assertThat(row(service.send(employerId, NOVEMBER), sipho).problem()).contains("public-holiday hours: Invalid attribute");
     }
 
     @Test

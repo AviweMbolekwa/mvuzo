@@ -14,6 +14,18 @@ import org.junit.jupiter.api.Test;
 class TaxAndPayTest {
 
     // A pay calculator with UIF at 1% on pay up to R17 712 a month
+    @Test
+    // Public holidays, checked against the dates on gov.za and the calendar for Easter
+    void publicHolidaysFollowTheAct() {
+        var y2026 = com.mvuzo.pay.PublicHolidays.of(2026, java.util.List.of(LocalDate.of(2026, 11, 4), LocalDate.of(2029, 1, 2)));
+        // Good Friday, Family Day, the Monday after Women's Day (a Sunday in 2026), and the declared election day
+        assertThat(y2026).contains(LocalDate.of(2026, 4, 3), LocalDate.of(2026, 4, 6), LocalDate.of(2026, 8, 10), LocalDate.of(2026, 11, 4));
+        // 12 ordinary ones + the Monday + the election day; a day declared for another year is left out
+        assertThat(y2026).hasSize(14);
+        // Easter 2027 is 28 March, and Human Rights Day falls on a Sunday that year
+        assertThat(com.mvuzo.pay.PublicHolidays.of(2027, java.util.List.of())).contains(LocalDate.of(2027, 3, 26), LocalDate.of(2027, 3, 29), LocalDate.of(2027, 3, 22));
+    }
+
     private final PayCalculator calc = new PayCalculator(new MvuzoProperties(false, true, "data/test", "s", "http://x",
             null, null, new MvuzoProperties.Uif(new BigDecimal("0.01"), new BigDecimal("17712.00")), null, false, ""));
 

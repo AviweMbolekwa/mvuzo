@@ -9,12 +9,15 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * A pretend SimplePay for the tests, on a port of its own. Its answers have the same shape as the real ones
- * (amounts as text, "success" as text, every company and employee inside a wrapper). Its tax is made up.
+ * (checked against the real Demo Company on 16 December 2026), and it refuses fields the real one refuses.
+ * Its tax is made up.
  */
 class FakeSimplePay {
     static final String KEY = "test-simplepay-key";
@@ -27,6 +30,10 @@ class FakeSimplePay {
     final Map<Long, Boolean> finalised = new HashMap<>();
     final Map<Long, Map<String, String>> regular = new HashMap<>();
     final Map<Long, Map<String, String>> onSlip = new HashMap<>();
+    final Map<Long, JsonNode> byDay = new HashMap<>();
+    boolean refuseDays;
+    // Payslips that changed since they were last opened: like the real one, they're only worked out on opening
+    final Set<Long> stale = new HashSet<>();
     boolean working;
     String refuse;
     int status = 200;
@@ -42,7 +49,7 @@ class FakeSimplePay {
 
     // Back to an empty company before each test
     void clear() {
-        employees.clear(); slipDates.clear(); finalised.clear(); regular.clear(); onSlip.clear();
+        employees.clear(); slipDates.clear(); finalised.clear(); regular.clear(); onSlip.clear(); byDay.clear(); stale.clear(); refuseDays = false;
         working = false; refuse = null; status = 200; requests = 0;
     }
 
@@ -74,8 +81,20 @@ class FakeSimplePay {
         } else if (path.matches("/employees/\\d+/payslips")) {
             long slip = Long.parseLong(path.split("/")[2]) + 1000;
             body = "[{\"id\":%d,\"date\":\"%s\",\"special\":false,\"finalised\":%b,\"dirty\":%b}]"
-                    .formatted(slip, slipDates.get(slip), finalised.getOrDefault(slip, false), working);
+                    .formatted(slip, slipDates.get(slip), finalised.getOrDefault(slip, false), working || stale.contains(slip));
+        } else if (path.matches("/payslips/\\d+/calculations")) {
+            // Hours by date: a refusal is a 400 with the reason, like the real one
+            JsonNode details = json.readTree(x.getRequestBody()).path("calculation_details");
+            if (refuseDays || !details.has("inputs_by_day")) {
+                code = 400;
+                body = "{\"message\":\"Invalid attribute for basic_salary\"}";
+            } else {
+                stale.add(Long.parseLong(path.split("/")[2]));
+                byDay.put(Long.parseLong(path.split("/")[2]), details.path("inputs_by_day"));
+                body = "{\"message\":\"Calculation Basic Salary has been created/updated\",\"id\":1}";
+            }
         } else if (path.matches("/payslips/\\d+")) {
+            stale.remove(Long.parseLong(path.split("/")[2]));
             body = slip(Long.parseLong(path.split("/")[2]));
         } else {
             code = 404;
@@ -96,23 +115,33 @@ class FakeSimplePay {
             e.path("attributes").fields().forEachRemaining(f -> inputs.put(f.getKey(), f.getValue().asText()));
             String slip = e.has("payslip_id") ? ",\"payslip_id\":\"" + e.path("payslip_id").asText() + "\"" : "";
             String id = e.path("id").asText();
-            if (refuse != null && inputs.containsKey(refuse)) {
-                answers.add("{\"id\":\"%s\"%s,\"success\":\"false\",\"message\":\"failed to save\",\"errors\":{\"%s\":\"Not allowed here\"}}"
-                        .formatted(id, slip, refuse));
+            // The real one takes no Sunday total here, and one bad field stops the whole entry
+            String bad = refuse != null && inputs.containsKey(refuse) ? refuse
+                    : inputs.containsKey("calc.basic_salary.sunday_hours_input") ? "calc.basic_salary.sunday_hours_input" : null;
+            if (bad != null) {
+                answers.add("{\"id\":\"%s\"%s,\"success\":false,\"message\":\"failed to save\",\"errors\":{\"%s\":\"Not allowed here\"}}"
+                        .formatted(id, slip, bad));
                 continue;
             }
             if (slip.isEmpty()) regular.computeIfAbsent(Long.parseLong(id), k -> new HashMap<>()).putAll(inputs);
-            else onSlip.computeIfAbsent(e.path("payslip_id").asLong(), k -> new HashMap<>()).putAll(inputs);
-            answers.add("{\"id\":\"%s\"%s,\"success\":\"true\",\"message\":\"saved\"}".formatted(id, slip));
+            else {
+                stale.add(e.path("payslip_id").asLong());
+                onSlip.computeIfAbsent(e.path("payslip_id").asLong(), k -> new HashMap<>()).putAll(inputs);
+            }
+            answers.add("{\"id\":\"%s\"%s,\"success\":true,\"message\":\"saved\"}".formatted(id, slip));
         }
         return "[" + String.join(",", answers) + "]";
     }
 
-    // A payslip: hours at the rate (Sundays double), no income tax, 1% UIF, less what was paid early
+    // A payslip: hours at the rate (Sundays and public holidays double), no income tax, 1% UIF, less what was paid early
     private String slip(long id) {
         Map<String, String> in = onSlip.getOrDefault(id, Map.of());
         double rate = Double.parseDouble(regular.getOrDefault(id - 1000, Map.of()).getOrDefault("calc.basic_salary.normal_rate_input", "0"));
-        double gross = rate * (n(in, "calc.basic_salary.normal_hours_input") + 2 * n(in, "calc.basic_salary.sunday_hours_input"))
+        double doubled = 0;
+        for (JsonNode day : byDay.getOrDefault(id, json.createObjectNode())) {
+            doubled += day.path("hours").asDouble() + day.path("normal_hours").asDouble();
+        }
+        double gross = rate * (n(in, "calc.basic_salary.normal_hours_input") + 2 * doubled)
                 + n(in, "calc.extra_pay.amount");
         double uif = gross / 100, early = n(in, "calc.repayment_of_advance.amount");
         return String.format(java.util.Locale.ROOT, "{\"income\":[[\"basic_salary\",\"%1$.2f\"],[\"total\",\"%1$.2f\"]],\"deduction\":[[\"uif_self\",\"%2$.2f\"],"

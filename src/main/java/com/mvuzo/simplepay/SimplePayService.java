@@ -5,6 +5,7 @@ import com.mvuzo.common.Money;
 import com.mvuzo.common.Times;
 import com.mvuzo.employer.Directory;
 import com.mvuzo.employer.Directory.Worker;
+import com.mvuzo.pay.PublicHolidays;
 import com.mvuzo.payroll.PayrollService;
 import com.mvuzo.payroll.PayrollService.Line;
 import com.mvuzo.simplepay.SimplePayClient.Answer;
@@ -16,6 +17,7 @@ import com.mvuzo.simplepay.SimplePayClient.Slip;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Clock;
+import java.time.DayOfWeek;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.YearMonth;
@@ -28,6 +30,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -45,7 +48,6 @@ public class SimplePayService {
     static final String HOURLY_PAID = "calc.basic_salary.hourly_paid";
     static final String HOURLY_RATE = "calc.basic_salary.normal_rate_input";
     static final String NORMAL_HOURS = "calc.basic_salary.normal_hours_input";
-    static final String SUNDAY_HOURS = "calc.basic_salary.sunday_hours_input";
     static final String EXTRA_PAY = "calc.extra_pay.amount";
     static final String ADVANCE_REPAID = "calc.repayment_of_advance.amount";
 
@@ -232,6 +234,7 @@ public class SimplePayService {
         // Work out what to send for each worker, and note anyone who can't be sent
         Map<UUID, String> problems = new LinkedHashMap<>();
         Map<UUID, Long> slipOf = new LinkedHashMap<>();
+        Map<UUID, Hours> hoursOf = new HashMap<>();
         List<Change> changes = new ArrayList<>();
         for (Line l : payroll.get(employerId, period).lines()) {
             Long employee = employeeOf.get(l.workerId());
@@ -253,7 +256,9 @@ public class SimplePayService {
             // First their regular settings: paid by the hour, at this rate. Then this month's amounts.
             changes.add(new Change(employee, null, Map.of(HOURLY_PAID, "true",
                     HOURLY_RATE, directory.worker(l.workerId()).hourlyRate().toPlainString())));
-            changes.add(new Change(employee, slip.id(), inputs(l, period)));
+            Hours worked = hoursOf(l.workerId(), period);
+            hoursOf.put(l.workerId(), worked);
+            changes.add(new Change(employee, slip.id(), inputs(l, period, worked)));
         }
 
         // Send them all in one request and collect what SimplePay refused
@@ -270,6 +275,12 @@ public class SimplePayService {
                 String why = refused.containsKey(employee) ? "SimplePay refused it: " + String.join(". ", refused.get(employee))
                         : !answered.contains(employee + "/" + slipOf.get(worker)) ? "SimplePay gave no answer for them. Send again."
                         : null;
+                // Sundays and public holidays are entered date by date, which the big request can't do
+                Hours h = hoursOf.get(worker);
+                if (why == null && !(h.sundays().isEmpty() && h.holidays().isEmpty())) {
+                    String no = client.sendDays(slipOf.get(worker), h.sundays(), h.holidays());
+                    if (no != null) why = "SimplePay refused the Sunday or public-holiday hours: " + no;
+                }
                 if (why != null) problems.put(worker, why);
             }
         }
@@ -308,10 +319,11 @@ public class SimplePayService {
             long payslipId = ((Number) s.get("payslip_id")).longValue();
             Long employee = employeeOf.get(worker);
             if (employee == null) continue;
-            // Skip a payslip SimplePay is still working out; pressing the button again picks it up
+            // Open the payslip first: that is what makes SimplePay work out its new figures
+            Figures f = client.figures(payslipId);
+            // Skip one it is still busy with, or that's gone; pressing the button again picks it up
             Slip slip = client.payslips(employee).stream().filter(p -> p.id() == payslipId).findFirst().orElse(null);
             if (slip == null || slip.working()) continue;
-            Figures f = client.figures(payslipId);
             jdbc.update("""
                     update simplepay_slip set gross = ?, paye = ?, uif = ?, net_pay = ?, finalised = ?, read_at = ?
                     where run_id = ? and worker_id = ? and payslip_id = ?""", f.gross(), f.paye(), f.uif(), f.netPay(),
@@ -320,21 +332,36 @@ public class SimplePayService {
         return month(employerId, period);
     }
 
+    // A worker's hours for the month: ordinary days together, Sundays and public holidays by date
+    private record Hours(String normal, Map<LocalDate, String> sundays, Map<LocalDate, String> holidays) {}
+
+    private Hours hoursOf(UUID workerId, YearMonth period) {
+        Set<LocalDate> publicHolidays = PublicHolidays.of(period.getYear(), props.declaredHolidays());
+        Map<LocalDate, String> sundays = new TreeMap<>(), holidays = new TreeMap<>();
+        BigDecimal normal = BigDecimal.ZERO;
+        // Minutes per day; a shift counts for the day it started on, in South African time
+        for (Map<String, Object> d : jdbc.queryForList("""
+                select (started_at at time zone 'Africa/Johannesburg')::date as day, sum(minutes) as minutes
+                from work_session where worker_id = ? and pay_period = ? group by 1""", workerId, period.toString())) {
+            LocalDate day = ((java.sql.Date) d.get("day")).toLocalDate();
+            BigDecimal minutes = BigDecimal.valueOf(((Number) d.get("minutes")).longValue());
+            // A public holiday that falls on a Sunday is entered as a Sunday
+            if (day.getDayOfWeek() == DayOfWeek.SUNDAY) sundays.put(day, hours(minutes));
+            else if (publicHolidays.contains(day)) holidays.put(day, hours(minutes));
+            else normal = normal.add(minutes);
+        }
+        return new Hours(hours(normal), sundays, holidays);
+    }
+
     // What goes on one worker's payslip
-    private Map<String, String> inputs(Line l, YearMonth period) {
-        // Minutes on shifts that started on a Sunday (isodow 7), in South African time
-        BigDecimal sunday = jdbc.queryForObject("""
-                select coalesce(sum(minutes), 0) from work_session where worker_id = ? and pay_period = ?
-                and extract(isodow from started_at at time zone 'Africa/Johannesburg') = 7""",
-                BigDecimal.class, l.workerId(), period.toString());
+    private Map<String, String> inputs(Line l, YearMonth period, Hours worked) {
         // Open-shift bonuses and milestones
         BigDecimal extras = jdbc.queryForObject("""
                 select coalesce(sum(gross), 0) from extra_earning where worker_id = ? and pay_period = ?""",
                 BigDecimal.class, l.workerId(), period.toString());
         Map<String, String> in = new LinkedHashMap<>();
-        // Always sent, even when 0, so sending again corrects an earlier amount
-        in.put(NORMAL_HOURS, hours(BigDecimal.valueOf(l.minutes()).subtract(sunday)));
-        in.put(SUNDAY_HOURS, hours(sunday));
+        // Always sent, even when 0, because 0 is an answer too
+        in.put(NORMAL_HOURS, worked.normal());
         // SimplePay adds an item to the payslip for these, so leave them out when there's nothing
         if (extras.signum() > 0) in.put(EXTRA_PAY, Money.round(extras).toPlainString());
         // Everything the worker already got before payday, fees included
