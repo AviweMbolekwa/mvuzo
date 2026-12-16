@@ -40,11 +40,12 @@ public class PayrollService {
     public record Line(UUID workerId, String workerName, String bankName, String accountLast4, int minutes,
                        BigDecimal gross, BigDecimal payeEstimated, BigDecimal payeFinal, BigDecimal payeAdjustment,
                        BigDecimal uif, BigDecimal netAccrued, BigDecimal advances, BigDecimal fees,
-                       BigDecimal netDue) {}
+                       BigDecimal netDue, BigDecimal otherDeductions) {}
 
-    // The whole month: every worker's line, the totals, what goes to SARS, and anything stopping the lock
+    // The whole month: every worker's line, the totals, what goes to SARS, anything stopping the lock, anything
+    // stopping approval once it's locked, and whose figures were paid (MVUZO or SIMPLEPAY)
     public record Run(String period, String status, Instant lockedAt, Instant approvedAt, List<Line> lines,
-                      Totals totals, Emp201 sars, List<String> blockers) {}
+                      Totals totals, Emp201 sars, List<String> blockers, List<String> waiting, String settledBy) {}
 
     /** What the employer pays SARS for the month on the EMP201 return. */
     public record Emp201(BigDecimal paye, BigDecimal uif, BigDecimal sdl, BigDecimal total, LocalDate dueBy) {}
@@ -62,15 +63,17 @@ public class PayrollService {
     private final PayCalculator pay;
     private final Ledger ledger;
     private final RepaymentService repayments;
+    private final FinalPayroll finals;
 
     public PayrollService(JdbcTemplate jdbc, Clock clock, Directory directory, PayCalculator pay, Ledger ledger,
-                          RepaymentService repayments) {
+                          RepaymentService repayments, FinalPayroll finals) {
         this.jdbc = jdbc;
         this.clock = clock;
         this.directory = directory;
         this.pay = pay;
         this.ledger = ledger;
         this.repayments = repayments;
+        this.finals = finals;
     }
 
     /** The saved run if the month is locked, otherwise a live preview. */
@@ -82,13 +85,21 @@ public class PayrollService {
             List<Line> lines = compute(employerId, period);
             Totals t = totals(lines);
             return new Run(period.toString(), "OPEN", null, null, lines, t,
-                    emp201(period, t, sdlFor(employerId, t.gross())), blockers(employerId, period));
+                    emp201(period, t, sdlFor(employerId, t.gross()), t.uif()), blockers(employerId, period),
+                    List.of(), "MVUZO");
         }
         // Locked: show the figures that were saved when it was locked
         List<Line> lines = savedLines(row.id());
         Totals t = totals(lines);
         return new Run(period.toString(), row.status(), row.lockedAt(), row.approvedAt(), lines, t,
-                emp201(period, t, row.sdl()), List.of());
+                emp201(period, t, row.sdl(), row.employerUif() == null ? t.uif() : row.employerUif()), List.of(),
+                waiting(employerId, row, lines), row.settledBy());
+    }
+
+    // What must still happen at SimplePay before this month can be approved (empty = nothing)
+    private List<String> waiting(UUID employerId, RunRow row, List<Line> lines) {
+        return row.status().equals("LOCKED") && finals.decides(employerId)
+                ? finals.ask(row.id(), lines, false).waiting() : List.of();
     }
 
     // Lock a month: save every worker's final figures and correct their tax
@@ -156,6 +167,8 @@ public class PayrollService {
         if (!row.status().equals("LOCKED")) {
             throw ApiException.conflict("already_approved", "Payroll for " + period + " is already approved");
         }
+        // SimplePay does this employer's final payroll: its figures replace ours before anyone is paid
+        if (finals.decides(employerId)) useFinalFigures(employerId, period, row);
         // For each worker still owed money: pay it from the employer's bank account
         for (Line l : savedLines(row.id())) {
             if (l.netDue().signum() > 0) {
@@ -170,6 +183,54 @@ public class PayrollService {
         // Payday is also when a lender who funded this month's early pay is paid back
         repayments.repayMonth(employerId, period);
         return get(employerId, period);
+    }
+
+    // Put SimplePay's figures in the saved lines, and post the difference so the ledger agrees with them
+    private void useFinalFigures(UUID employerId, YearMonth period, RunRow row) {
+        List<Line> lines = savedLines(row.id());
+        FinalPayroll.Answer answer = finals.ask(row.id(), lines, true);
+        if (!answer.waiting().isEmpty()) {
+            throw ApiException.unprocessable("not_final", String.join(" ", answer.waiting()));
+        }
+        finals.keepOurs(row.id());
+        BigDecimal sdl = Money.ZERO, employerUif = Money.ZERO;
+        for (Line l : lines) {
+            FinalPayroll.Figures f = answer.figures().get(l.workerId());
+            // Whatever is taken off besides tax, UIF and early pay: medical aid, a garnishee order and so on
+            BigDecimal other = f.gross().subtract(f.paye()).subtract(f.uif()).subtract(l.advances()).subtract(l.fees())
+                    .subtract(f.netPay());
+            // Each leg is the change from our figure to theirs. A negative change simply lands on the other side.
+            List<Ledger.Leg> legs = List.of(
+                    debit(Ledger.wagesExpense(employerId), Kind.EXPENSE, f.gross().subtract(l.gross())),
+                    credit(Ledger.wagesPayable(l.workerId()), Kind.LIABILITY, f.netPay().subtract(l.netDue())),
+                    credit(Ledger.payePayable(employerId), Kind.LIABILITY, f.paye().subtract(l.payeFinal())),
+                    credit(Ledger.uifPayable(employerId), Kind.LIABILITY, f.uif().subtract(l.uif())),
+                    credit(Ledger.deductionsPayable(employerId), Kind.LIABILITY, other),
+                    // The employer's own UIF and other contributions on top of the pay
+                    debit(Ledger.uifExpense(employerId), Kind.EXPENSE, f.employerUif().subtract(l.uif())),
+                    credit(Ledger.uifPayable(employerId), Kind.LIABILITY, f.employerUif().subtract(l.uif())),
+                    debit(Ledger.contributionsExpense(employerId), Kind.EXPENSE, f.employerOther()),
+                    credit(Ledger.deductionsPayable(employerId), Kind.LIABILITY, f.employerOther()));
+            // Nothing to post when both sides agree
+            if (legs.stream().anyMatch(leg -> leg.amount().signum() != 0)) {
+                ledger.post("SIMPLEPAY_FINAL", row.id(), l.workerName() + " final payroll for " + period, legs);
+            }
+            jdbc.update("""
+                    update payroll_line set gross = ?, paye_final = ?, paye_adjustment = ? - paye_estimated, uif = ?,
+                        net_due = ?, other_deductions = ? where run_id = ? and worker_id = ?""",
+                    f.gross(), f.paye(), f.paye(), f.uif(), f.netPay(), other, row.id(), l.workerId());
+            sdl = sdl.add(f.sdl());
+            employerUif = employerUif.add(f.employerUif());
+        }
+        // The skills levy for the whole month, and note whose figures these are
+        BigDecimal change = sdl.subtract(row.sdl());
+        if (change.signum() != 0) {
+            ledger.post("SDL", row.id(), "Skills Development Levy for " + period + ", final payroll", List.of(
+                    debit(Ledger.sdlExpense(employerId), Kind.EXPENSE, change),
+                    credit(Ledger.sdlPayable(employerId), Kind.LIABILITY, change)));
+        }
+        jdbc.update("update payroll_run set settled_by = 'SIMPLEPAY', sdl = ?, employer_uif = ? where id = ?",
+                sdl, employerUif, row.id());
     }
 
     /** A plain CSV of payments. A real launch would output the bank's own bulk-payment format. */
@@ -264,7 +325,7 @@ public class PayrollService {
             BigDecimal due = net.subtract(adj).subtract(advances).subtract(fees);
             lines.add(new Line(w.id(), w.fullName(), w.bankName(), w.accountLast4(),
                     ((Number) s.get("minutes")).intValue(), gross, payeEst, payeFinal, adj,
-                    uifTotal, net, advances, fees, due));
+                    uifTotal, net, advances, fees, due, Money.ZERO));
         }
         return lines;
     }
@@ -279,7 +340,8 @@ public class PayrollService {
                 rs.getString("account_last4"), rs.getInt("minutes"), rs.getBigDecimal("gross"),
                 rs.getBigDecimal("paye_estimated"), rs.getBigDecimal("paye_final"),
                 rs.getBigDecimal("paye_adjustment"), rs.getBigDecimal("uif"), rs.getBigDecimal("net_accrued"),
-                rs.getBigDecimal("advances"), rs.getBigDecimal("fees"), rs.getBigDecimal("net_due")), runId);
+                rs.getBigDecimal("advances"), rs.getBigDecimal("fees"), rs.getBigDecimal("net_due"),
+                rs.getBigDecimal("other_deductions")), runId);
     }
 
     // Add up all the lines (a negative amount due counts as 0 in the total paid on payday)
@@ -298,11 +360,13 @@ public class PayrollService {
     }
 
     // One row of the payroll_run table
-    private record RunRow(UUID id, String status, Instant lockedAt, Instant approvedAt, BigDecimal sdl) {}
+    private record RunRow(UUID id, String status, Instant lockedAt, Instant approvedAt, BigDecimal sdl,
+                          BigDecimal employerUif, String settledBy) {}
 
     private static final org.springframework.jdbc.core.RowMapper<RunRow> RUN_ROW = (rs, i) -> new RunRow(
             rs.getObject("id", UUID.class), rs.getString("status"), Times.instant(rs, "locked_at"),
-            Times.instant(rs, "approved_at"), Money.round(rs.getBigDecimal("sdl")));
+            Times.instant(rs, "approved_at"), Money.round(rs.getBigDecimal("sdl")),
+            rs.getBigDecimal("employer_uif"), rs.getString("settled_by"));
 
     // This employer's run for a month, or null if the month isn't locked yet
     private RunRow runRow(UUID employerId, YearMonth period) {
@@ -316,9 +380,9 @@ public class PayrollService {
     }
 
     /** PAYE, both halves of UIF and SDL, due by the 7th of the next month (earlier if that's a weekend). */
-    static Emp201 emp201(YearMonth period, Totals t, BigDecimal sdl) {
+    static Emp201 emp201(YearMonth period, Totals t, BigDecimal sdl, BigDecimal employerUif) {
         // UIF is paid twice over: the worker's 1% and the employer's matching 1%
-        BigDecimal uif = t.uif().multiply(BigDecimal.valueOf(2));
+        BigDecimal uif = t.uif().add(employerUif);
         // Due on the 7th of next month; moved back to Friday if the 7th is a Saturday or Sunday
         LocalDate due = period.plusMonths(1).atDay(7);
         if (due.getDayOfWeek() == DayOfWeek.SATURDAY) due = due.minusDays(1);

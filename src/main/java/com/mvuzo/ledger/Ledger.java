@@ -56,6 +56,10 @@ public class Ledger {
     // The Skills Development Levy (1% of payroll, for larger employers)
     public static String sdlExpense(UUID employerId) { return "sdl_expense:" + employerId; }
     public static String sdlPayable(UUID employerId) { return "sdl_payable:" + employerId; }
+    // Employer contributions besides UIF and SDL, such as a pension fund
+    public static String contributionsExpense(UUID employerId) { return "contributions_expense:" + employerId; }
+    // Taken off pay, or added by the employer, and still to be paid over: medical aid, pension, garnishee orders
+    public static String deductionsPayable(UUID employerId) { return "deductions_payable:" + employerId; }
     // Money set aside for one project
     public static String escrowCash(UUID employerId, UUID projectId) { return "escrow_cash:" + employerId + ":" + projectId; }
     // Money on its way to a worker's bank (sent, but the bank hasn't confirmed yet)

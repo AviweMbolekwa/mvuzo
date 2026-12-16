@@ -50,10 +50,12 @@ public class PayslipService {
 
     private final JdbcTemplate jdbc;
     private final Directory directory;
+    private final FinalPayroll finals;
 
-    public PayslipService(JdbcTemplate jdbc, Directory directory) {
+    public PayslipService(JdbcTemplate jdbc, Directory directory, FinalPayroll finals) {
         this.jdbc = jdbc;
         this.directory = directory;
+        this.finals = finals;
     }
 
     // The worker's payslips, newest month first (what was paid = paid on payday + paid early)
@@ -81,7 +83,7 @@ public class PayslipService {
         String p = period.toString();
         // The worker's line from that month's payroll run (no run yet = no payslip)
         Map<String, Object> l = jdbc.queryForList("""
-                select l.*, r.status, r.approved_at, r.sdl as run_sdl
+                select l.*, r.status, r.approved_at, r.sdl as run_sdl, r.settled_by
                 from payroll_line l join payroll_run r on r.id = l.run_id
                 where l.worker_id = ? and r.pay_period = ? and r.employer_id = ?""", w.id(), p, w.employerId())
                 .stream().findFirst().orElseThrow(() -> ApiException.notFound("Payslip for " + p));
@@ -134,6 +136,13 @@ public class PayslipService {
         BigDecimal advances = Money.round((BigDecimal) l.get("advances"));
         BigDecimal due = Money.round((BigDecimal) l.get("net_due"));
 
+        // SimplePay's figures were paid: show what it added to (or took from) the pay we counted
+        boolean simplePay = l.get("settled_by").equals("SIMPLEPAY");
+        BigDecimal added = gross.subtract(earnings.stream().map(Line::amount).reduce(BigDecimal.ZERO, BigDecimal::add));
+        if (simplePay && added.signum() != 0) {
+            earnings.add(new Line("Added by SimplePay", "Sunday and public-holiday rates, holidays not worked, other pay", added));
+        }
+
         // The deductions, each with what it's for
         List<Line> deductions = new ArrayList<>();
         deductions.add(new Line("Income tax (PAYE)", "Paid to SARS for you", paye));
@@ -147,8 +156,10 @@ public class PayslipService {
                     String.class, e.name(), w.id(), p);
             deductions.add(new Line("Early-pay fees", "Paid to " + funders + " for early payments to your bank", fees));
         }
+        BigDecimal other = Money.round((BigDecimal) l.get("other_deductions"));
+        if (other.signum() != 0) deductions.add(new Line("Other deductions", "Listed on your SimplePay payslip", other));
         // Total taken off the pay
-        BigDecimal totalDeductions = paye.add(uif).add(fees);
+        BigDecimal totalDeductions = paye.add(uif).add(fees).add(other);
 
         // Every payment that reached the worker before payday, with a plain name for each kind
         List<PaidOut> paid = jdbc.query("""
@@ -170,7 +181,12 @@ public class PayslipService {
         String status = (String) l.get("status");
         List<String> notes = new ArrayList<>();
         if (status.equals("LOCKED")) notes.add("Payroll is closed for the month but payday hasn't happened yet.");
-        notes.add("All hours are paid at the ordinary rate. Mvuzo doesn't calculate overtime, Sunday or public-holiday rates.");
+        if (simplePay) {
+            notes.add("Your employer's final payroll is done in SimplePay. SimplePay's payslip is the official one.");
+        } else {
+            notes.add("All hours are paid at the ordinary rate. Mvuzo doesn't calculate overtime, Sunday or public-holiday rates.");
+            if (status.equals("LOCKED") && finals.decides(e.id())) notes.add("SimplePay works out the final figures, so these can still change.");
+        }
 
         // Minutes on shifts that started on a Sunday (isodow 7 = Sunday), in South African time
         BigDecimal sunday = jdbc.queryForObject("""

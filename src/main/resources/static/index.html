@@ -454,19 +454,24 @@ import { icon, brand, sidebar, markTab, pageHead, fig } from '/ui.js';
     const t = run.totals, s = run.sars;
     // A sentence explaining where the month is
     const words = { OPEN: 'Not locked. Figures are a preview.', LOCKED: 'Locked. PAYE recalculated on actual earnings. Click a name for the payslip.', APPROVED: 'Approved. Salaries settled in the ledger. Click a name for the payslip.' };
+    // With SimplePay connected, its figures are the ones that get paid
+    if (simplePay.connection) words.LOCKED = 'Locked. Approving pays SimplePay\u2019s final figures.';
+    if (run.settledBy === 'SIMPLEPAY') words.APPROVED = 'Paid on SimplePay\u2019s figures. Click a name for the payslip.';
     // The table, with a totals row at the bottom
     const tbl = table(['Name', 'Hours ', 'Gross ', 'PAYE ', 'UIF ', 'Paid early ', 'Pay on payday '], lines, 'No pay in this month');
     tbl.append(h('tfoot', {}, h('tr', {}, cell('Total'), cell(''), cell(R(t.gross), 1), cell(R(t.paye), 1), cell(R(t.uif), 1), cell(R(+t.advances + +t.fees), 1), cell(R(t.netDue), 1))));
     // Put it together: anything stopping the lock, the table, what to pay SARS and by when,
     // and the buttons, each only usable at the right step (Lock -> Approve -> Download)
     return [h('section', {}, h('h2', {}, 'Month', picker),
-      run.blockers.length ? h('div', { class: 'blockers' }, run.blockers.join(' ')) : null, tbl,
+      run.blockers.length ? h('div', { class: 'blockers' }, run.blockers.join(' ')) : null,
+      // Locked, but SimplePay's payslips aren't final yet
+      run.waiting.length ? h('div', { class: 'blockers' }, 'Before you approve: ' + run.waiting.join(' ')) : null, tbl,
       h('div', { class: 'facts' }, h('span', { class: 'muted' }, 'Pay SARS (EMP201) by ' + longDay(s.dueBy) + ':'),
         h('span', {}, 'PAYE ', h('b', {}, R(s.paye))), h('span', {}, 'UIF ', h('b', {}, R(s.uif))), h('span', {}, 'SDL ', h('b', {}, R(s.sdl))),
         h('span', {}, 'Total ', h('b', {}, R(s.total)))),
       h('div', { class: 'bar' }, h('span', { class: 'muted' }, words[run.status]), h('span', { class: 'spacer' }),
         h('button', { disabled: run.status !== 'OPEN' || run.blockers.length > 0 || !run.lines.length, onclick: () => act(() => api('/api/employer/payroll/' + payrollPeriod + '/lock', { method: 'POST' }), 'Month locked') }, 'Lock month'),
-        h('button', { class: 'primary', disabled: run.status !== 'LOCKED', onclick: () => act(() => api('/api/employer/payroll/' + payrollPeriod + '/approve', { method: 'POST' }), 'Payroll approved') }, 'Approve payroll'),
+        h('button', { class: 'primary', disabled: run.status !== 'LOCKED' || run.waiting.length > 0, onclick: ev => waiting(ev, 'Approving\u2026', () => act(() => api('/api/employer/payroll/' + payrollPeriod + '/approve', { method: 'POST' }), 'Payroll approved')) }, 'Approve payroll'),
         h('button', { disabled: run.status !== 'APPROVED', onclick: download }, 'Download bank file'))), await simplePayMonth(run)].filter(Boolean);
   }
   // SimplePay's part of the Payroll tab: send the month, then compare its figures with ours
@@ -475,20 +480,22 @@ import { icon, brand, sidebar, markTab, pageHead, fig } from '/ui.js';
     const path = '/api/employer/simplepay/payroll/' + payrollPeriod;
     const rows = await api(path);
     const go = (what, done) => act(() => api(path + '/' + what, { method: 'POST' }), done);
-    const sent = rows.some(r => r.status === 'SENT');
+    const sent = rows.some(r => r.status === 'SENT'), paid = run.status === 'APPROVED';
+    // A month approved without SimplePay has nothing to compare
+    if (paid && run.settledBy !== 'SIMPLEPAY') return null;
     // Ours on top, SimplePay's underneath
     const both = (r, k) => h('td', { class: 'num' }, R(r.mvuzo[k]), h('div', { class: 'muted small' }, r.simplePay ? R(r.simplePay[k]) : '\u2013'));
     // Where each worker's payslip is
     const state = r => r.status === 'NOT_SENT' ? h('span', { class: 'pill grey' }, 'Not sent') : r.status === 'FAILED' ? h('span', { class: 'pill bad' }, 'Not sent')
-      : r.finalised ? h('span', { class: 'pill' }, 'Finalised') : h('span', { class: 'pill amber' }, r.simplePay ? 'Ready to finalise' : 'Sent');
+      : r.finalised ? h('span', { class: 'pill' }, paid ? 'Paid' : 'Finalised') : h('span', { class: 'pill amber' }, r.simplePay ? 'Ready to finalise' : 'Sent');
     const diff = r => r.netDifference == null ? '\u2013' : +r.netDifference === 0 ? 'Same' : (+r.netDifference > 0 ? '+' : '\u2212') + R(Math.abs(r.netDifference));
     return section('SimplePay', simplePay.connection.companyName + ' \u00b7 Mvuzo on top, SimplePay underneath',
       table(['Name', 'Payslip', 'Gross ', 'PAYE ', 'UIF ', 'Pay on payday ', 'Difference '], rows.map(r => h('tr', {},
         h('td', { class: 'note' }, r.workerName, r.problem ? h('div', { class: 'muted small' }, r.problem) : null), cell(state(r)),
         both(r, 'gross'), both(r, 'paye'), both(r, 'uif'), both(r, 'netPay'), cell(diff(r), 1))), 'Lock the month to send it to SimplePay'),
-      h('div', { class: 'bar' }, h('span', { class: 'muted', style: 'flex:1 1 420px' }, 'SimplePay does the final tax, payslips and SARS files. It pays Sundays and public holidays at their higher rates, and pays holidays not worked, which Mvuzo doesn\u2019t. Finalise the payslips in SimplePay once the figures look right.'), h('span', { class: 'spacer' }),
-        h('button', { class: sent ? '' : 'primary', disabled: !rows.length, onclick: ev => waiting(ev, 'Sending\u2026', () => go('send', 'Done. Check each name in the list.')) }, sent ? 'Send again' : 'Send to SimplePay'),
-        h('button', { class: sent ? 'primary' : '', disabled: !sent, onclick: ev => waiting(ev, 'Fetching\u2026', () => go('read', 'Figures fetched from SimplePay')) }, 'Get SimplePay\u2019s figures')));
+      h('div', { class: 'bar' }, h('span', { class: 'muted', style: 'flex:1 1 420px' }, 'SimplePay does the final tax, payslips and SARS files. It pays Sundays and public holidays at their higher rates, and pays holidays not worked, which Mvuzo doesn\u2019t. ' + (paid ? 'These are the figures that were paid.' : 'Once the figures look right, finalise the payslips in SimplePay, get its figures again, then approve.')), h('span', { class: 'spacer' }),
+        paid ? null : h('button', { class: sent ? '' : 'primary', disabled: !rows.length, onclick: ev => waiting(ev, 'Sending\u2026', () => go('send', 'Done. Check each name in the list.')) }, sent ? 'Send again' : 'Send to SimplePay'),
+        paid ? null : h('button', { class: sent ? 'primary' : '', disabled: !sent, onclick: ev => waiting(ev, 'Fetching\u2026', () => go('read', 'Figures fetched from SimplePay')) }, 'Get SimplePay\u2019s figures')));
   }
   // Download the bank file: fetch it, then click a hidden download link
   async function download() {
@@ -587,7 +594,7 @@ import { icon, brand, sidebar, markTab, pageHead, fig } from '/ui.js';
     } },
       table(['Worker', 'SimplePay employee'], simplePay.workers.map(w => h('tr', {}, cell(w.workerName), cell(spEmployees ? pick(w) : w.employeeName || h('span', { class: 'muted' }, 'Not matched')))), 'No workers yet'),
       h('div', { class: 'bar' }, h('span', { class: 'muted', style: 'flex:1 1 420px' }, spEmployees ? 'Check the suggested names before you save. Sending sets a person to hourly paid in SimplePay, at their Mvuzo rate.' : matched + ' of ' + simplePay.workers.length + ' workers matched.'), h('span', { class: 'spacer' }),
-        h('button', { type: 'button', onclick: () => confirm('Disconnect ' + c.companyName + '? Nothing changes in SimplePay.') && act(() => api(base, { method: 'DELETE' }).then(() => { spCompanies = spEmployees = null; }), 'Disconnected') }, 'Disconnect'),
+        h('button', { type: 'button', onclick: () => confirm('Disconnect ' + c.companyName + '? Nothing changes in SimplePay, but months you haven\u2019t approved yet will be paid on Mvuzo\u2019s own figures.') && act(() => api(base, { method: 'DELETE' }).then(() => { spCompanies = spEmployees = null; }), 'Disconnected') }, 'Disconnect'),
         h('button', { type: 'button', class: spEmployees ? '' : 'primary', onclick: ev => waiting(ev, 'Loading\u2026', () => load('/employees', x => { spEmployees = x; })) }, spEmployees ? 'Refresh list' : 'Match workers'),
         spEmployees ? h('button', { class: 'primary', type: 'submit' }, 'Save matches') : null));
     return section('SimplePay', 'connected to ' + c.companyName, form);

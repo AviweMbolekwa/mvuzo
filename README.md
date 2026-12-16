@@ -136,6 +136,7 @@ SimplePay can do the final payroll: tax, payslips and SARS files. Mvuzo sends ea
 - **Sundays and public holidays:** their hours are sent date by date. SimplePay pays them at higher rates, and also pays hourly workers for public holidays they didn't work. Mvuzo does neither, so the two can differ. Public holidays follow the Public Holidays Act; extra ones the President declares go in `mvuzo.simplepay.declared-holidays`.
 - **Hourly pay:** sending sets the person to hourly paid in SimplePay, at their Mvuzo rate.
 - **Finalising** is a click inside SimplePay; its API documentation has no call for it. A finalised payslip is never changed.
+- **Payday uses SimplePay's figures:** with SimplePay connected, a month can only be approved once every payslip is finalised there and takes off exactly the early pay Mvuzo recorded. Approving fetches the figures one last time, posts the difference to the ledger, and the bank file, payslips and EMP201 total all use SimplePay's amounts. Employers without SimplePay are paid on Mvuzo's own figures.
 
 ## What's simulated
 

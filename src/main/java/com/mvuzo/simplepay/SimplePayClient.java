@@ -37,8 +37,10 @@ public class SimplePayClient {
     // One payslip in an employee's list. working = SimplePay hasn't worked out its latest figures.
     public record Slip(long id, LocalDate date, boolean special, boolean finalised, boolean working) {}
 
-    // The figures on one payslip
-    public record Figures(BigDecimal gross, BigDecimal paye, BigDecimal uif, BigDecimal netPay) {}
+    // The figures on one payslip. gross = everything the employer pays, so net pay plus all deductions;
+    // earlyPay = taken off for early pay; employerOther = employer contributions besides UIF and SDL
+    public record Figures(BigDecimal gross, BigDecimal paye, BigDecimal uif, BigDecimal netPay, BigDecimal earlyPay,
+                          BigDecimal employerUif, BigDecimal sdl, BigDecimal employerOther) {}
 
     // One change to send. payslipId is null for the employee's regular settings.
     public record Change(long employeeId, Long payslipId, Map<String, String> inputs) {}
@@ -99,8 +101,18 @@ public class SimplePayClient {
     // The figures on one payslip
     public Figures figures(long payslipId) {
         JsonNode s = get("/payslips/" + payslipId);
-        return new Figures(amount(s.path("income"), "total"), amount(s.path("deduction"), "tax"),
-                amount(s.path("deduction"), "uif_self"), amount(s.path("grand_total"), "nett_pay"));
+        JsonNode off = s.path("deduction");
+        BigDecimal net = amount(s.path("grand_total"), "nett_pay");
+        // The employer's own contributions sit in a list of their own, under "sideline"
+        JsonNode employer = null;
+        for (JsonNode part : s.path("sideline")) {
+            if (part.path(0).asText().equals("employer_contribution")) employer = part.path(1);
+        }
+        BigDecimal uif = employer == null ? Money.ZERO : amount(employer, "uif_employer");
+        BigDecimal sdl = employer == null ? Money.ZERO : amount(employer, "sdl_employer");
+        BigDecimal all = employer == null ? Money.ZERO : amount(employer, "total");
+        return new Figures(net.add(amount(off, "total")), amount(off, "tax"), amount(off, "uif_self"), net,
+                amount(off, "repayment_of_advance"), uif, sdl, all.subtract(uif).subtract(sdl));
     }
 
     // Enter the hours worked on Sundays and public holidays, date by date. Dates sent before are replaced.

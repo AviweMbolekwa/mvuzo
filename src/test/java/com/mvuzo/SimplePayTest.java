@@ -7,7 +7,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.mvuzo.employer.Directory;
+import com.mvuzo.ledger.Ledger;
 import com.mvuzo.payroll.PayrollService;
+import com.mvuzo.payroll.PayslipService;
 import com.mvuzo.payout.PayoutService;
 import com.mvuzo.simplepay.SimplePayProperties;
 import com.mvuzo.simplepay.SimplePayService;
@@ -79,6 +81,8 @@ class SimplePayTest {
     @Autowired ClockService clockService;
     @Autowired PayoutService payouts;
     @Autowired PayrollService payroll;
+    @Autowired PayslipService payslips;
+    @Autowired Ledger ledger;
     @Autowired SimplePayService service;
     @Autowired SimplePayProperties props;
     @Autowired JdbcTemplate jdbc;
@@ -296,6 +300,104 @@ class SimplePayTest {
                 .andExpect(jsonPath("$.connection.companyName").value("Demo Company")).andReturn().getResponse().getContentAsString();
         assertThat(page).doesNotContain(FakeSimplePay.KEY);
         assertThat(props.toString()).doesNotContain(FakeSimplePay.KEY);
+    }
+
+    @Test
+    // Payday: every payslip must be final first, and then SimplePay's amounts are paid, booked and printed
+    void approvingPaysSimplePaysFigures() {
+        shift(thandi, SATURDAY, 9);
+        shift(thandi, SATURDAY.plus(Duration.ofDays(1)), 5); // Sunday
+        shift(sipho, SATURDAY, 8);
+        clock.set(SATURDAY.plus(Duration.ofDays(2)));
+        settleAdvance(thandi, "100.00");
+        simplePay.medicalAid = 50;
+        simplePay.pension = 30;
+        connectAndLock();
+
+        // Not sent, then sent but still open: refused each time, and nothing is paid
+        assertThatThrownBy(() -> service.approve(employerId, NOVEMBER)).hasMessageContaining("Send the month to SimplePay");
+        service.send(employerId, NOVEMBER);
+        simplePay.finalised.put(1001L, true);
+        assertThatThrownBy(() -> service.approve(employerId, NOVEMBER)).hasMessageContaining("Finalise in SimplePay").hasMessageContaining("Sipho Dube");
+        // Going around the button doesn't help: payroll itself refuses
+        assertThatThrownBy(() -> payroll.approve(employerId, NOVEMBER)).hasMessageContaining("Finalise in SimplePay");
+        assertThat(ledger.balance(Ledger.employerBank(employerId))).isEqualByComparingTo("-100.00"); // only the early pay
+
+        simplePay.finalised.put(1002L, true);
+        var run = service.approve(employerId, NOVEMBER);
+        assertThat(run.settledBy()).isEqualTo("SIMPLEPAY");
+        // Thandi: 9 h at R40 + 5 Sunday hours at R80 = R760, less 1% UIF, R110 early pay and R50 medical aid
+        var line = run.lines().stream().filter(l -> l.workerId().equals(thandi.id())).findFirst().orElseThrow();
+        assertThat(line.gross()).isEqualByComparingTo("760.00");
+        assertThat(line.otherDeductions()).isEqualByComparingTo("50.00");
+        assertThat(line.netDue()).isEqualByComparingTo("592.40");
+        assertThat(payroll.bankFile(employerId, NOVEMBER)).contains(",592.40,").contains(",266.80,");
+
+        // The ledger agrees: nobody is owed anything more, and what left the bank is what was paid
+        assertThat(ledger.grandTotal()).isEqualByComparingTo("0");
+        assertThat(ledger.balance(Ledger.wagesPayable(thandi.id()))).isEqualByComparingTo("0");
+        assertThat(ledger.balance(Ledger.wagesPayable(sipho.id()))).isEqualByComparingTo("0");
+        assertThat(ledger.balance(Ledger.employerBank(employerId))).isEqualByComparingTo("-959.20"); // 100 + 592.40 + 266.80
+        assertThat(ledger.balance(Ledger.wagesExpense(employerId))).isEqualByComparingTo("1080.00"); // 760 + 320
+        // Medical aid 2 x R50 and pension 2 x R30 still have to be paid over
+        assertThat(ledger.balance(Ledger.deductionsPayable(employerId))).isEqualByComparingTo("-160.00");
+        // SARS gets what SimplePay says: UIF from both sides, and the skills levy
+        assertThat(run.sars().uif()).isEqualByComparingTo("21.60");
+        assertThat(run.sars().sdl()).isEqualByComparingTo("10.80");
+        assertThat(ledger.balance(Ledger.uifPayable(employerId))).isEqualByComparingTo("-21.60");
+        assertThat(ledger.balance(Ledger.sdlPayable(employerId))).isEqualByComparingTo("-10.80");
+
+        // The payslip adds up to the same pay
+        var slip = payslips.forWorker(thandi.id(), NOVEMBER);
+        assertThat(slip.earnings().stream().map(PayslipService.Line::amount).reduce(BigDecimal.ZERO, BigDecimal::add)).isEqualByComparingTo("760.00");
+        assertThat(slip.netPay()).isEqualByComparingTo("692.40");
+        assertThat(slip.totalPaid()).isEqualByComparingTo("692.40");
+        assertThat(slip.paidOnPayday()).isEqualByComparingTo("592.40");
+        assertThat(slip.notes().toString()).contains("SimplePay's payslip is the official one");
+
+        // Our own figures are kept for comparison, and a paid month can't be sent or paid again
+        assertThat(row(service.month(employerId, NOVEMBER), thandi).mvuzo().gross()).isEqualByComparingTo("560.00");
+        assertThatThrownBy(() -> service.send(employerId, NOVEMBER)).hasMessageContaining("already approved");
+        assertThatThrownBy(() -> service.approve(employerId, NOVEMBER)).hasMessageContaining("already approved");
+    }
+
+    @Test
+    // Early pay that's missing from SimplePay's payslip, or a payslip that was reopened, stops payday
+    void aWrongOrReopenedPayslipIsNotPaid() {
+        shift(thandi, SATURDAY, 9);
+        clock.set(SATURDAY.plus(Duration.ofDays(2)));
+        settleAdvance(thandi, "100.00");
+        connectAndLock();
+        service.send(employerId, NOVEMBER);
+        // Someone removes the early pay in SimplePay: paying that would give Thandi R110 twice
+        String early = simplePay.onSlip.get(1001L).remove("calc.repayment_of_advance.amount");
+        simplePay.finalised.put(1001L, true);
+        assertThatThrownBy(() -> service.approve(employerId, NOVEMBER)).hasMessageContaining("wrong amount for early pay");
+        simplePay.onSlip.get(1001L).put("calc.repayment_of_advance.amount", early);
+
+        // Final when last read, then reopened: approving looks again and notices
+        assertThat(row(service.read(employerId, NOVEMBER), thandi).finalised()).isTrue();
+        assertThat(payroll.get(employerId, NOVEMBER).waiting()).isEmpty();
+        simplePay.finalised.put(1001L, false);
+        assertThatThrownBy(() -> service.approve(employerId, NOVEMBER)).hasMessageContaining("Finalise in SimplePay");
+        // SimplePay unreachable: no payday on old figures
+        simplePay.finalised.put(1001L, true);
+        simplePay.status = 503;
+        assertThatThrownBy(() -> service.approve(employerId, NOVEMBER)).hasMessageContaining("down for maintenance");
+        simplePay.status = 200;
+        assertThat(service.approve(employerId, NOVEMBER).status()).isEqualTo("APPROVED");
+        assertThat(ledger.balance(Ledger.wagesPayable(thandi.id()))).isEqualByComparingTo("0");
+    }
+
+    @Test
+    // An employer without SimplePay is paid on Mvuzo's figures, as before
+    void withoutSimplePayNothingChanges() {
+        shift(sipho, SATURDAY, 8);
+        lock();
+        var run = service.approve(employerId, NOVEMBER);
+        assertThat(run.settledBy()).isEqualTo("MVUZO");
+        assertThat(run.totals().netDue()).isEqualByComparingTo("316.80");
+        assertThat(simplePay.requests).isZero();
     }
 
     @Test

@@ -6,6 +6,7 @@ import com.mvuzo.common.Times;
 import com.mvuzo.ledger.Ledger;
 import com.mvuzo.payout.PayoutService;
 import com.mvuzo.payroll.PayrollService;
+import com.mvuzo.simplepay.SimplePayService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
@@ -60,15 +61,18 @@ public class EmployerController {
     private final Directory directory;
     private final PayoutService payouts;
     private final PayrollService payroll;
+    private final SimplePayService simplePay;
     private final Ledger ledger;
     private final JdbcTemplate jdbc;
     private final Clock clock;
 
-    public EmployerController(Directory directory, PayoutService payouts, PayrollService payroll, Ledger ledger,
+    public EmployerController(Directory directory, PayoutService payouts, PayrollService payroll,
+                              SimplePayService simplePay, Ledger ledger,
                               JdbcTemplate jdbc, Clock clock) {
         this.directory = directory;
         this.payouts = payouts;
         this.payroll = payroll;
+        this.simplePay = simplePay;
         this.ledger = ledger;
         this.jdbc = jdbc;
         this.clock = clock;
@@ -203,7 +207,7 @@ public class EmployerController {
     // Approve a locked month: the remaining pay is due on payday
     @PostMapping("/payroll/{period}/approve")
     PayrollService.Run approve(@RequestAttribute(AuthFilter.EMPLOYER_ID) UUID employerId, @PathVariable String period) {
-        return payroll.approve(employerId, Times.parsePeriod(period));
+        return simplePay.approve(employerId, Times.parsePeriod(period));
     }
 
     // Download the month's salary payments as a CSV file to upload to the bank

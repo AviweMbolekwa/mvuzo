@@ -39,7 +39,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 /**
  * Hands a locked month over to SimplePay, which does the final tax, payslips and SARS files. Mvuzo sends
  * hours, rate, bonuses and what was already paid early, then shows SimplePay's answer next to its own.
- * Finalising stays a click inside SimplePay: their API has no way to do it.
+ * Finalising stays a click inside SimplePay: their API has no way to do it. Once every payslip is final, approving
+ * the month pays SimplePay's figures.
  */
 @Service
 public class SimplePayService {
@@ -202,8 +203,12 @@ public class SimplePayService {
         }
         List<Row> rows = new ArrayList<>();
         for (Line l : payroll.get(employerId, period).lines()) {
-            Amounts ours = new Amounts(l.gross(), l.payeFinal(), l.uif(), l.netDue());
             Map<String, Object> s = slips.get(l.workerId());
+            // Once SimplePay's figures were paid, our own are the ones kept aside
+            Amounts ours = s == null || s.get("counted_net") == null
+                    ? new Amounts(l.gross(), l.payeFinal(), l.uif(), l.netDue())
+                    : new Amounts(Money.round((BigDecimal) s.get("counted_gross")), Money.round((BigDecimal) s.get("counted_paye")),
+                            Money.round((BigDecimal) s.get("counted_uif")), Money.round((BigDecimal) s.get("counted_net")));
             // Not sent yet
             if (s == null) {
                 rows.add(new Row(l.workerId(), l.workerName(), "NOT_SENT", null, null, null, false, ours, null, null));
@@ -223,11 +228,8 @@ public class SimplePayService {
     // Send every worker's locked month to SimplePay. Safe to press again: amounts are replaced, never added up.
     public List<Row> send(UUID employerId, YearMonth period) {
         Connection c = mustBeConnected(employerId);
-        // A preview can still change, so only a locked or approved month is sent
-        UUID runId = runId(employerId, period);
-        if (runId == null) {
-            throw ApiException.unprocessable("not_locked", "Lock payroll for " + period + " before sending it");
-        }
+        // A preview can still change, and an approved month is already paid, so only a locked month is sent
+        UUID runId = lockedRun(employerId, period);
         Map<UUID, Long> employeeOf = new HashMap<>();
         for (Match m : matches(employerId)) employeeOf.put(m.workerId(), m.employeeId());
 
@@ -297,7 +299,8 @@ public class SimplePayService {
                         values (?, ?, ?, ?, ?, ?)
                         on conflict (run_id, worker_id) do update set payslip_id = excluded.payslip_id,
                             status = excluded.status, problem = excluded.problem, sent_at = excluded.sent_at,
-                            gross = null, paye = null, uif = null, net_pay = null, finalised = false, read_at = null
+                            gross = null, paye = null, uif = null, net_pay = null, early_pay = null,
+                            employer_uif = null, sdl = null, employer_other = null, finalised = false, read_at = null
                         -- a payslip that went through and was finalised since then keeps its figures
                         where not (simplepay_slip.status = 'SENT' and excluded.status = 'FAILED')""",
                         runId, worker, slipOf.get(worker), problem == null ? "SENT" : "FAILED", problem, Times.db(now));
@@ -309,8 +312,7 @@ public class SimplePayService {
     // Fetch SimplePay's figures for everyone who was sent
     public List<Row> read(UUID employerId, YearMonth period) {
         mustBeConnected(employerId);
-        UUID runId = runId(employerId, period);
-        if (runId == null) throw ApiException.unprocessable("not_locked", "Lock and send " + period + " first");
+        UUID runId = lockedRun(employerId, period);
         Map<UUID, Long> employeeOf = new HashMap<>();
         for (Match m : matches(employerId)) employeeOf.put(m.workerId(), m.employeeId());
         for (Map<String, Object> s : jdbc.queryForList("""
@@ -318,18 +320,51 @@ public class SimplePayService {
             UUID worker = (UUID) s.get("worker_id");
             long payslipId = ((Number) s.get("payslip_id")).longValue();
             Long employee = employeeOf.get(worker);
-            if (employee == null) continue;
+            if (employee == null) {
+                notFinal(runId, worker);
+                continue;
+            }
             // Open the payslip first: that is what makes SimplePay work out its new figures
             Figures f = client.figures(payslipId);
             // Skip one it is still busy with, or that's gone; pressing the button again picks it up
             Slip slip = client.payslips(employee).stream().filter(p -> p.id() == payslipId).findFirst().orElse(null);
-            if (slip == null || slip.working()) continue;
+            if (slip == null || slip.working()) {
+                notFinal(runId, worker);
+                continue;
+            }
             jdbc.update("""
-                    update simplepay_slip set gross = ?, paye = ?, uif = ?, net_pay = ?, finalised = ?, read_at = ?
+                    update simplepay_slip set gross = ?, paye = ?, uif = ?, net_pay = ?, early_pay = ?,
+                        employer_uif = ?, sdl = ?, employer_other = ?, finalised = ?, read_at = ?
                     where run_id = ? and worker_id = ? and payslip_id = ?""", f.gross(), f.paye(), f.uif(), f.netPay(),
-                    slip.finalised(), Times.db(clock.instant()), runId, worker, payslipId);
+                    f.earlyPay(), f.employerUif(), f.sdl(), f.employerOther(), slip.finalised(), Times.db(clock.instant()), runId, worker, payslipId);
         }
         return month(employerId, period);
+    }
+
+    // Approve a locked month. With SimplePay connected, its latest figures are fetched first, so a payslip that was
+    // reopened or changed since the last look can't be paid on old figures.
+    public PayrollService.Run approve(UUID employerId, YearMonth period) {
+        if (connection(employerId) != null && payroll.get(employerId, period).status().equals("LOCKED")) {
+            read(employerId, period);
+        }
+        return payroll.approve(employerId, period);
+    }
+
+    // Forget that a payslip was final, because SimplePay no longer says so
+    private void notFinal(UUID runId, UUID worker) {
+        jdbc.update("update simplepay_slip set finalised = false where run_id = ? and worker_id = ?", runId, worker);
+    }
+
+    // The month's run, which must be locked and not approved yet
+    private UUID lockedRun(UUID employerId, YearMonth period) {
+        String status = payroll.get(employerId, period).status();
+        if (status.equals("OPEN")) {
+            throw ApiException.unprocessable("not_locked", "Lock payroll for " + period + " first");
+        }
+        if (status.equals("APPROVED")) {
+            throw ApiException.conflict("already_approved", "Payroll for " + period + " is already approved and paid");
+        }
+        return runId(employerId, period);
     }
 
     // A worker's hours for the month: ordinary days together, Sundays and public holidays by date

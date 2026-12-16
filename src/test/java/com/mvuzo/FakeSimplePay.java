@@ -32,6 +32,7 @@ class FakeSimplePay {
     final Map<Long, Map<String, String>> onSlip = new HashMap<>();
     final Map<Long, JsonNode> byDay = new HashMap<>();
     boolean refuseDays;
+    double medicalAid, pension;
     // Payslips that changed since they were last opened: like the real one, they're only worked out on opening
     final Set<Long> stale = new HashSet<>();
     boolean working;
@@ -49,7 +50,7 @@ class FakeSimplePay {
 
     // Back to an empty company before each test
     void clear() {
-        employees.clear(); slipDates.clear(); finalised.clear(); regular.clear(); onSlip.clear(); byDay.clear(); stale.clear(); refuseDays = false;
+        employees.clear(); slipDates.clear(); finalised.clear(); regular.clear(); onSlip.clear(); byDay.clear(); stale.clear(); refuseDays = false; medicalAid = 0; pension = 0;
         working = false; refuse = null; status = 200; requests = 0;
     }
 
@@ -143,10 +144,11 @@ class FakeSimplePay {
         }
         double gross = rate * (n(in, "calc.basic_salary.normal_hours_input") + 2 * doubled)
                 + n(in, "calc.extra_pay.amount");
-        double uif = gross / 100, early = n(in, "calc.repayment_of_advance.amount");
-        return String.format(java.util.Locale.ROOT, "{\"income\":[[\"basic_salary\",\"%1$.2f\"],[\"total\",\"%1$.2f\"]],\"deduction\":[[\"uif_self\",\"%2$.2f\"],"
-                + "[\"repayment_of_advance\",\"%3$.2f\"],[\"total\",\"%4$.2f\"]],\"grand_total\":[[\"nett_pay\",\"%5$.2f\"]]}",
-                gross, uif, early, uif + early, gross - uif - early);
+        double uif = gross / 100, early = n(in, "calc.repayment_of_advance.amount"), off = uif + early + medicalAid;
+        return String.format(java.util.Locale.ROOT, "{\"income\":[[\"normal_pay\",%1$.2f],[\"total\",%1$.2f]],\"deduction\":[[\"uif_self\",%2$.2f],"
+                + "[\"repayment_of_advance\",%3$.2f],[\"medical_aid_self\",%6$.2f],[\"tax\",0],[\"total\",%4$.2f]],\"grand_total\":[[\"nett_pay\",%5$.2f]],"
+                + "\"sideline\":[[\"employer_contribution\",[[\"sdl_employer\",%2$.2f],[\"uif_employer\",%2$.2f],[\"pension_fund_employer\",%7$.2f],[\"total\",%8$.2f]]]]}",
+                gross, uif, early, off, gross - off, medicalAid, pension, 2 * uif + pension);
     }
 
     private static double n(Map<String, String> in, String name) { return Double.parseDouble(in.getOrDefault(name, "0")); }
