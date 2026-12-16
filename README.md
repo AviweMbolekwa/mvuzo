@@ -117,12 +117,24 @@ Employer endpoints take `X-Api-Key`. Worker endpoints take `Authorization: Beare
 | `POST /api/employer/payroll/{yyyy-mm}/lock`, `/approve` | Close the month, then settle it |
 | `GET /api/employer/payroll/{yyyy-mm}/bank-file` | CSV of salary payments |
 | `GET /api/employer/ledger` | Trial balance |
+| `GET`, `POST`, `DELETE /api/employer/simplepay`, `GET …/companies`, `…/employees`, `POST …/workers` | Connect a SimplePay company and match workers to its employees |
+| `GET /api/employer/simplepay/payroll/{yyyy-mm}`, `POST …/send`, `…/read` | Send a locked month to SimplePay, then fetch its figures to compare |
 | `GET /api/employer/funding` | Who funds early pay, offers, what's owed month by month |
 | `POST /api/employer/funding/seeking`, `/offers/{id}/accept`, `…/{id}/decline`, `/end`, `/repayments` | Agree to be shown to lenders; answer an offer; end the agreement; pay a month back |
 | `POST /api/lenders/sign-up` | Open a lender account (returns the key once); off on the public demo |
 | `GET /api/lender/dashboard`, `POST /api/lender/offers`, `…/{id}/withdraw`, `/api/lender/agreements/{id}/pause` | The lender's page. Needs `X-Lender-Key` |
 | `GET /api/staff/lenders`, `POST …/{id}/status` | Verify or suspend a lender. Needs `X-Staff-Key`; off unless `MVUZO_STAFF_KEY` is set |
 | `POST /webhooks/payouts` | Bank settlement events, `X-Mvuzo-Signature` required |
+
+## SimplePay
+
+SimplePay can do the final payroll: tax, payslips and SARS files. Mvuzo sends each locked month's hours, Sunday hours, hourly rate, bonuses and what was already paid early (as a repayment of advance), then shows SimplePay's gross, PAYE, UIF and net pay under its own.
+
+- **Switching it on:** put an API key from SimplePay (Manage Users, then Add API User) in `MVUZO_SIMPLEPAY_KEY`, or in `~/.config/mvuzo/simplepay.key` when using `run.sh`. Without a key the feature is hidden.
+- **One key, one employer:** the server holds a single key, so only one employer on it can connect.
+- **Monthly pay only:** an employee's SimplePay payslip must end on the last day of the month.
+- **Sunday hours:** SimplePay pays them at the Sunday rate and Mvuzo doesn't, so the two can differ.
+- **Finalising** is a click inside SimplePay; its API documentation has no call for it. A finalised payslip is never changed.
 
 ## What's simulated
 
@@ -145,6 +157,7 @@ src/main/java/com/mvuzo/
   ledger/    double-entry ledger
   payout/    early payouts, instant payouts, essentials, bank provider, signed webhooks
   payroll/   month-end lock, SDL, EMP201, approve, bank file, payslips
+  simplepay/ sends a locked month to SimplePay and reads its figures back
   funding/   lenders, offers, limits, repayments, staff checks
   employer/  employers, sites, workers, projects, dashboard API
   dev/       demo data

@@ -39,6 +39,10 @@ mvuzo:
     monthly-ceiling: 17712.00
   lender-sign-up: false
   staff-key: ${MVUZO_STAFF_KEY:}
+  # SimplePay does the final payroll. No key = the feature is off.
+  simplepay:
+    base-url: https://api.payroll.simplepay.cloud/v1
+    api-key: ${MVUZO_SIMPLEPAY_KEY:}
   public-demo:
     enabled: false
     per-visitor-per-hour: 5

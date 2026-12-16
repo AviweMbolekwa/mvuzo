@@ -14,6 +14,11 @@ if [[ -z "${MVUZO_STAFF_KEY:-}" ]]; then
   export MVUZO_STAFF_KEY="$(cat data/staff-key.txt)"
 fi
 
+# The SimplePay key, if there is one. It lives outside the project, so it can't end up on GitHub.
+if [[ -z "${MVUZO_SIMPLEPAY_KEY:-}" && -s "$HOME/.config/mvuzo/simplepay.key" ]]; then
+  export MVUZO_SIMPLEPAY_KEY="$(cat "$HOME/.config/mvuzo/simplepay.key")"
+fi
+
 if [[ "${1:-}" == "--lan" ]]; then
   shift
   IP="$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null || true)"

@@ -76,6 +76,8 @@ import { icon, brand, sidebar, markTab, pageHead, fig } from '/ui.js';
   let tab = location.hash.slice(1) || 'overview';
   // dash = the dashboard data; fixes = time fixes; payrollPeriod = the month on the Payroll tab;
   // money = who funds early pay; timer = the auto-refresh; lastInvite = a new worker's app link, shown once
+  // SimplePay: the link itself, and its companies and employees once they've been fetched
+  let simplePay = null, spCompanies = null, spEmployees = null;
   let dash = null, fixes = [], money = null, payrollPeriod = null, timer = null, lastInvite = null;
 
   // A small helper that builds a piece of the page:
@@ -113,6 +115,13 @@ import { icon, brand, sidebar, markTab, pageHead, fig } from '/ui.js';
   }
   // Run a button's action, show a message, and redraw the page; on an error, show the error
   async function act(fn, done) { try { const r = await fn(); if (done) toast(done); await render(true); return r; } catch (e) { toast(e.message); } }
+
+  // SimplePay can take a few seconds: switch the button off and say so until it answers
+  async function waiting(ev, words, fn) {
+    const b = ev.currentTarget, was = b.textContent;
+    b.disabled = true; b.textContent = words;
+    try { await fn(); } finally { b.disabled = false; b.textContent = was; }
+  }
 
   // Show the sign-in screen
   function showGate(msg) {
@@ -171,8 +180,8 @@ import { icon, brand, sidebar, markTab, pageHead, fig } from '/ui.js';
 
   // Load the latest data and draw the open tab. force = redraw even if a form is being filled in.
   async function render(force) {
-    // Load the dashboard, the time fixes and the funding at the same time
-    [dash, fixes, money] = await Promise.all([api('/api/employer/dashboard'), api('/api/employer/corrections'), api('/api/employer/funding')]);
+    // Load the dashboard, the time fixes, the funding and the SimplePay link at the same time
+    [dash, fixes, money, simplePay] = await Promise.all([api('/api/employer/dashboard'), api('/api/employer/corrections'), api('/api/employer/funding'), api('/api/employer/simplepay')]);
     // The red number on the Funding tab: offers to answer and late repayments
     const toDo = money.offers.length + money.agreements.flatMap(a => a.months).filter(m => m.state === 'LATE').length;
     $('fundingCount').hidden = !toDo; $('fundingCount').textContent = toDo;
@@ -194,6 +203,7 @@ import { icon, brand, sidebar, markTab, pageHead, fig } from '/ui.js';
     const views = { overview, team, fixes: timeFixes, shifts, projects, payroll, funding, settings };
     const focused = document.activeElement && document.activeElement.closest('form');
     if (!force && focused && tab !== 'overview') return; // the background refresh leaves a half-filled form alone
+    if (!force && tab === 'settings' && spEmployees) return; // nor does it undo matches that aren't saved yet
     // Scrolled lists keep their place when the page redraws
     const kept = [...document.querySelectorAll('#main .scroll')].map(el => el.scrollTop);
     $('main').replaceChildren(pageHead(...TITLES[tab]), ...await views[tab]());
@@ -457,7 +467,28 @@ import { icon, brand, sidebar, markTab, pageHead, fig } from '/ui.js';
       h('div', { class: 'bar' }, h('span', { class: 'muted' }, words[run.status]), h('span', { class: 'spacer' }),
         h('button', { disabled: run.status !== 'OPEN' || run.blockers.length > 0 || !run.lines.length, onclick: () => act(() => api('/api/employer/payroll/' + payrollPeriod + '/lock', { method: 'POST' }), 'Month locked') }, 'Lock month'),
         h('button', { class: 'primary', disabled: run.status !== 'LOCKED', onclick: () => act(() => api('/api/employer/payroll/' + payrollPeriod + '/approve', { method: 'POST' }), 'Payroll approved') }, 'Approve payroll'),
-        h('button', { disabled: run.status !== 'APPROVED', onclick: download }, 'Download bank file')))];
+        h('button', { disabled: run.status !== 'APPROVED', onclick: download }, 'Download bank file'))), await simplePayMonth(run)].filter(Boolean);
+  }
+  // SimplePay's part of the Payroll tab: send the month, then compare its figures with ours
+  async function simplePayMonth(run) {
+    if (!simplePay.connection) return null;
+    const path = '/api/employer/simplepay/payroll/' + payrollPeriod;
+    const rows = await api(path);
+    const go = (what, done) => act(() => api(path + '/' + what, { method: 'POST' }), done);
+    const sent = rows.some(r => r.status === 'SENT');
+    // Ours on top, SimplePay's underneath
+    const both = (r, k) => h('td', { class: 'num' }, R(r.mvuzo[k]), h('div', { class: 'muted small' }, r.simplePay ? R(r.simplePay[k]) : '\u2013'));
+    // Where each worker's payslip is
+    const state = r => r.status === 'NOT_SENT' ? h('span', { class: 'pill grey' }, 'Not sent') : r.status === 'FAILED' ? h('span', { class: 'pill bad' }, 'Not sent')
+      : r.finalised ? h('span', { class: 'pill' }, 'Finalised') : h('span', { class: 'pill amber' }, r.simplePay ? 'Ready to finalise' : 'Sent');
+    const diff = r => r.netDifference == null ? '\u2013' : +r.netDifference === 0 ? 'Same' : (+r.netDifference > 0 ? '+' : '\u2212') + R(Math.abs(r.netDifference));
+    return section('SimplePay', simplePay.connection.companyName + ' \u00b7 Mvuzo on top, SimplePay underneath',
+      table(['Name', 'Payslip', 'Gross ', 'PAYE ', 'UIF ', 'Pay on payday ', 'Difference '], rows.map(r => h('tr', {},
+        h('td', { class: 'note' }, r.workerName, r.problem ? h('div', { class: 'muted small' }, r.problem) : null), cell(state(r)),
+        both(r, 'gross'), both(r, 'paye'), both(r, 'uif'), both(r, 'netPay'), cell(diff(r), 1))), 'Lock the month to send it to SimplePay'),
+      h('div', { class: 'bar' }, h('span', { class: 'muted', style: 'flex:1 1 420px' }, 'SimplePay does the final tax, payslips and SARS files. It pays Sunday hours at the Sunday rate, which Mvuzo doesn\u2019t. Finalise the payslips in SimplePay once the figures look right.'), h('span', { class: 'spacer' }),
+        h('button', { class: sent ? '' : 'primary', disabled: !rows.length, onclick: ev => waiting(ev, 'Sending\u2026', () => go('send', 'Done. Check each name in the list.')) }, sent ? 'Send again' : 'Send to SimplePay'),
+        h('button', { class: sent ? 'primary' : '', disabled: !sent, onclick: ev => waiting(ev, 'Fetching\u2026', () => go('read', 'Figures fetched from SimplePay')) }, 'Get SimplePay\u2019s figures')));
   }
   // Download the bank file: fetch it, then click a hidden download link
   async function download() {
@@ -528,7 +559,38 @@ import { icon, brand, sidebar, markTab, pageHead, fig } from '/ui.js';
       h('label', { class: 'tick' },
         h('input', { type: 'checkbox', name: 'sdl', checked: e.sdlLiable }), 'We pay SDL (annual payroll over R500,000)'),
       h('button', { class: 'primary', type: 'submit' }, 'Save'));
-    return [section('Early pay', 'open shifts and milestones are always paid in full; these apply to early pay', form)];
+    return [section('Early pay', 'open shifts and milestones are always paid in full; these apply to early pay', form), simplePaySettings()].filter(Boolean);
+  }
+  // SimplePay on the Settings tab: connect a company, then match each worker to an employee there
+  function simplePaySettings() {
+    const base = '/api/employer/simplepay', c = simplePay.connection;
+    // No key on this server, or another company uses it: nothing to show
+    if (!c && !simplePay.available) return null;
+    // Their lists are fetched on a click and kept, because SimplePay allows a limited number of requests an hour
+    const load = async (path, keep) => { try { keep(await api(base + path)); render(true); } catch (e) { toast(e.message); } };
+    if (!c) return section('SimplePay', 'final tax, payslips and SARS files',
+      h('div', { class: 'bar' }, h('span', { style: 'flex:1 1 420px' }, 'Connect your SimplePay company to send it each locked month: hours, rates, bonuses and what was already paid early.'), h('span', { class: 'spacer' }),
+        ...(spCompanies ? spCompanies.map(x => h('button', { class: 'primary', onclick: ev => waiting(ev, 'Connecting\u2026', () => act(() => api(base, { method: 'POST', body: JSON.stringify({ companyId: x.id }) }), 'Connected to ' + x.name)) }, 'Connect ' + x.name))
+          : [h('button', { class: 'primary', onclick: ev => waiting(ev, 'Looking\u2026', () => load('/companies', x => { spCompanies = x; })) }, 'Find my company')])));
+    // Connected: one line per worker, with a list to choose from once SimplePay's employees are loaded
+    const matched = simplePay.workers.filter(w => w.employeeId).length;
+    const pick = w => {
+      const chosen = w.employeeId || (spEmployees.find(e => e.suggestedFor === w.workerId) || {}).id;
+      return h('select', { name: w.workerId, 'aria-label': 'SimplePay employee for ' + w.workerName }, h('option', { value: '' }, 'Don\u2019t send'),
+        ...spEmployees.map(e => h('option', { value: e.id, selected: e.id === chosen, disabled: !e.monthly }, e.name + (e.number ? ' (' + e.number + ')' : '') + (e.monthly ? '' : ', not paid monthly'))));
+    };
+    const form = h('form', { onsubmit: async ev => {
+      ev.preventDefault();
+      // Only the workers with a choice are saved
+      const workers = Object.fromEntries([...new FormData(ev.target)].filter(([, v]) => v).map(([k, v]) => [k, +v]));
+      await act(() => api(base + '/workers', { method: 'POST', body: JSON.stringify({ workers }) }), 'Matches saved');
+    } },
+      table(['Worker', 'SimplePay employee'], simplePay.workers.map(w => h('tr', {}, cell(w.workerName), cell(spEmployees ? pick(w) : w.employeeName || h('span', { class: 'muted' }, 'Not matched')))), 'No workers yet'),
+      h('div', { class: 'bar' }, h('span', { class: 'muted', style: 'flex:1 1 420px' }, spEmployees ? 'Check the suggested names before you save. Sending sets a person to hourly paid in SimplePay, at their Mvuzo rate.' : matched + ' of ' + simplePay.workers.length + ' workers matched.'), h('span', { class: 'spacer' }),
+        h('button', { type: 'button', onclick: () => confirm('Disconnect ' + c.companyName + '? Nothing changes in SimplePay.') && act(() => api(base, { method: 'DELETE' }).then(() => { spCompanies = spEmployees = null; }), 'Disconnected') }, 'Disconnect'),
+        h('button', { type: 'button', class: spEmployees ? '' : 'primary', onclick: ev => waiting(ev, 'Loading\u2026', () => load('/employees', x => { spEmployees = x; })) }, spEmployees ? 'Refresh list' : 'Match workers'),
+        spEmployees ? h('button', { class: 'primary', type: 'submit' }, 'Save matches') : null));
+    return section('SimplePay', 'connected to ' + c.companyName, form);
   }
 
   // Refresh the page every 8 seconds
