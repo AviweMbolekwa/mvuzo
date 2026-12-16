@@ -23,7 +23,11 @@ public record MvuzoProperties(
         // Unemployment Insurance Fund rate and its monthly ceiling
         Uif uif,
         // Settings for the public "Try the demo" website
-        PublicDemo publicDemo) {
+        PublicDemo publicDemo,
+        // Whether lenders can open an account themselves (switched off on the public website)
+        boolean lenderSignUp,
+        // The key Mvuzo's own staff use to check lenders; empty switches the staff pages off
+        String staffKey) {
 
     /** The public website: every visitor gets their own demo company, wiped nightly. */
     // perVisitorPerHour / perDay / atOnce are limits so nobody can overload the site

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mvuzo.common.ApiException;
 import com.mvuzo.config.MvuzoProperties;
+import com.mvuzo.funding.RepaymentService;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -16,12 +17,15 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 public class WebhookController {
     private final PayoutService payouts;
+    private final RepaymentService repayments;
     private final MvuzoProperties props;
     private final ObjectMapper json;
 
     // Spring hands us the objects we need (this is called dependency injection)
-    public WebhookController(PayoutService payouts, MvuzoProperties props, ObjectMapper json) {
+    public WebhookController(PayoutService payouts, RepaymentService repayments, MvuzoProperties props,
+                             ObjectMapper json) {
         this.payouts = payouts;
+        this.repayments = repayments;
         this.props = props;
         this.json = json;
     }
@@ -50,8 +54,11 @@ public class WebhookController {
         }
         // If the payment failed, the bank may say why
         String reason = event.hasNonNull("reason") ? event.get("reason").asText() : null;
-        // Record the result (marks it paid, or gives the money back to the worker's balance)
-        PayoutService.UpdateOutcome outcome = payouts.applyProviderUpdate(ref, status, reason);
+        // Record the result. For a repayment to a lender: paid back, or still owed.
+        // For a worker's payout: paid, or the money goes back to their balance.
+        PayoutService.UpdateOutcome outcome = repayments.knows(ref)
+                ? repayments.applyProviderUpdate(ref, status, reason)
+                : payouts.applyProviderUpdate(ref, status, reason);
         // Tell the bank what we did with its message
         return Map.of("result", outcome.name().toLowerCase());
     }

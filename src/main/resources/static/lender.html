@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" href="/app/icon.svg">
+<link rel="stylesheet" href="/ui.css">
+<title>Mvuzo · Lender</title>
+</head>
+<body>
+<div id="gate" class="gate" hidden></div>
+<div id="app" hidden>
+  <header>
+    <div class="mark">mvuzo<span>.</span></div>
+    <div id="name"></div>
+    <span class="pill" id="status"></span>
+    <div class="spacer"></div>
+    <button id="signOut" type="button">Sign out</button>
+  </header>
+  <main id="main"></main>
+</div>
+<div class="toast" id="toast" role="status"></div>
+
+<script type="module">
+import { $, R, day, month, h, section, table, cell, fig, toast, call } from '/ui.js';
+
+// The lender's key is kept only while this browser tab is open
+const KEY = 'mvuzo.lenderKey';
+// A link such as /lender.html#k=lnd_... signs in by itself; take the key out of the address straight away
+if (location.hash.startsWith('#k=')) {
+  sessionStorage.setItem(KEY, location.hash.slice(3));
+  history.replaceState(null, '', location.pathname);
+}
+let key = sessionStorage.getItem(KEY), timer = null;
+const api = (path, body) => call(path, { 'X-Lender-Key': key }, body);
+
+// ---------- signing in and signing up ----------
+function signOut() { sessionStorage.removeItem(KEY); key = null; clearInterval(timer); showSignIn(); }
+$('signOut').addEventListener('click', signOut);
+
+// Show one of the start screens
+function gate(...kids) {
+  $('app').hidden = true; $('gate').hidden = false;
+  $('gate').replaceChildren(h('div', { class: 'mark', style: 'font-size:22px' }, 'mvuzo', h('span', {}, '.')), ...kids);
+}
+
+// The sign-in screen, with a way to open an account where that's allowed
+async function showSignIn(problem) {
+  const input = h('input', { name: 'key', autocomplete: 'off', spellcheck: 'false', placeholder: 'lnd_…', required: true });
+  const error = h('div', { class: 'error', role: 'alert' }, problem || '');
+  gate(h('h1', {}, 'Lender sign-in'), h('p', {}, 'Paste the key you got when you opened your account.'),
+    h('form', { onsubmit: async e => {
+      e.preventDefault(); key = input.value.trim();
+      try { await render(true); sessionStorage.setItem(KEY, key); start(); } catch (x) { key = null; error.textContent = x.status === 401 ? 'That key wasn’t accepted.' : x.message; }
+    } }, h('label', {}, 'Lender key', input), error, h('button', { class: 'primary', type: 'submit' }, 'Sign in')));
+  const info = await call('/api/lenders').catch(() => ({}));
+  if (info.signUpOpen) $('gate').append(h('p', { class: 'alt' }, 'New here? ', h('button', { class: 'link', type: 'button', onclick: showSignUp }, 'Open a lender account')));
+}
+
+// The sign-up form
+function showSignUp() {
+  const error = h('div', { class: 'error', role: 'alert' });
+  gate(h('h1', {}, 'Open a lender account'),
+    h('p', {}, 'For credit providers registered with the National Credit Regulator. We check your registration before you can fund anyone.'),
+    h('form', { onsubmit: async e => {
+      e.preventDefault(); const f = new FormData(e.target);
+      try {
+        const r = await call('/api/lenders/sign-up', {}, { name: f.get('name'), ncrNumber: f.get('ncr'), contactEmail: f.get('email') });
+        showNewKey(r.key);
+      } catch (x) { error.textContent = x.message; }
+    } },
+      h('label', {}, 'Registered name', h('input', { name: 'name', required: true, maxlength: 120, autocomplete: 'organization' })),
+      h('label', {}, 'NCR registration number', h('input', { name: 'ncr', required: true, placeholder: 'NCRCP12345' })),
+      h('label', {}, 'Email', h('input', { name: 'email', type: 'email', required: true, autocomplete: 'email' })),
+      error, h('button', { class: 'primary', type: 'submit' }, 'Open account')),
+    h('p', { class: 'alt' }, h('button', { class: 'link', type: 'button', onclick: () => showSignIn() }, 'I already have a key')));
+}
+
+// Right after signing up: the key, shown this once
+function showNewKey(newKey) {
+  gate(h('h1', {}, 'Save your key'), h('p', {}, 'This is how you sign in. We can’t show it again, so keep it in your password manager.'),
+    h('code', { class: 'key' }, newKey),
+    h('form', { onsubmit: e => { e.preventDefault(); key = newKey; sessionStorage.setItem(KEY, key); render(true).then(start); } },
+      h('button', { type: 'button', onclick: () => navigator.clipboard.writeText(newKey).then(() => toast('Key copied')) }, 'Copy key'),
+      h('button', { class: 'primary', type: 'submit' }, 'I’ve saved it')));
+}
+
+// ---------- the page ----------
+// Run a button's action, say what happened, and redraw
+async function act(fn, done) { try { await fn(); toast(done); await render(true); } catch (e) { toast(e.message); } }
+
+async function render(force) {
+  let d;
+  try { d = await api('/api/lender/dashboard'); } catch (e) { if (e.status === 401 && sessionStorage.getItem(KEY)) { signOut(); return; } throw e; }
+  $('gate').hidden = true; $('app').hidden = false;
+  $('name').textContent = d.lender.name;
+  const status = { PENDING: ['Being checked', 'pill amber'], VERIFIED: ['Verified', 'pill'], SUSPENDED: ['Suspended', 'pill bad'] }[d.lender.status];
+  $('status').textContent = status[0]; $('status').className = status[1];
+  // The background refresh leaves a half-filled offer alone
+  if (!force && document.activeElement && document.activeElement.closest('main form')) return;
+
+  // Add up the figures across every agreement
+  const months = d.agreements.flatMap(a => a.months);
+  const sum = (list, field) => list.reduce((t, x) => t + Number(x[field]), 0);
+  const late = months.filter(m => m.state === 'LATE'), repaid = months.filter(m => m.state === 'REPAID');
+  $('main').replaceChildren(...[
+    d.lender.status === 'PENDING' ? h('div', { class: 'notice' }, 'We’re checking ' + d.lender.ncrNumber + ' on the National Credit Regulator’s register. You can make offers once that’s done.') : null,
+    d.lender.status === 'SUSPENDED' ? h('div', { class: 'notice bad' }, 'Your account is suspended. No new early pay is funded from it. Money already owed to you is still shown here.') : null,
+    h('div', { class: 'figures' },
+      fig('Owed to you now', R(sum(d.agreements, 'owed')), 'early pay and fees, including payouts on their way'),
+      fig('Late', R(sum(late, 'total')), late.length ? 'new payouts are stopped' : 'nothing is late'),
+      fig('Repaid to you', R(sum(repaid, 'total')), repaid.length + (repaid.length === 1 ? ' month' : ' months')),
+      fig('Fees', R(sum(months, 'fees')), 'on payouts that arrived')),
+    ...d.agreements.map(agreement),
+    d.offers.length ? section('Offers waiting for an answer', null, table(['Employer', 'Limit ', 'Fee per payout ', 'Repaid by', ''],
+      d.offers.map(o => h('tr', {}, cell(o.employerName), cell(R(o.limit), 1), cell(R(o.fee), 1), cell(nth(o.repayDay) + ' of the next month'),
+        h('td', { class: 'num' }, h('button', { onclick: () => act(() => api('/api/lender/offers/' + o.id + '/withdraw', {}), 'Offer withdrawn') }, 'Withdraw')))), '')) : null,
+    d.lender.status === 'VERIFIED' ? section('Employers looking for a lender', 'totals only; workers are never named',
+      ...(d.applicants.length ? d.applicants.map(applicant) : [h('div', { class: 'empty' }, 'Nobody is looking right now.')])) : null,
+    h('p', { class: 'muted small' }, 'Payouts go straight from your account to the worker, and repayments straight from the employer to you. Mvuzo never holds the money. In this version all payments are simulated.')
+  ].filter(Boolean));
+}
+
+// 1st, 2nd, 3rd, 4th...
+const nth = n => n + (n % 10 === 1 && n !== 11 ? 'st' : n % 10 === 2 && n !== 12 ? 'nd' : n % 10 === 3 && n !== 13 ? 'rd' : 'th');
+
+// One agreement: how much of the limit is used, why it's stopped (if it is), and each month
+function agreement(a) {
+  const f = a.facility, active = f.status === 'ACTIVE';
+  const used = Math.min(100, Math.round(a.owed / f.limit * 100));
+  const why = { LENDER_PAUSED: 'You paused new payouts', LENDER_NOT_VERIFIED: 'Your account isn’t verified', REPAYMENT_LATE: 'Stopped: a repayment is late', LIMIT_REACHED: 'Limit reached' }[a.stop];
+  const pill = !active ? h('span', { class: 'pill grey' }, 'Ended') : why ? h('span', { class: 'pill ' + (a.stop === 'REPAYMENT_LATE' ? 'bad' : 'amber') }, why) : h('span', { class: 'pill' }, 'Funding early pay');
+  const state = m => ({ OPEN: ['Month still running', 'grey'], DUE: ['Due', 'amber'], SENDING: ['On its way to you', 'amber'], REPAID: ['Repaid', ''], LATE: ['Late', 'bad'] }[m.state]);
+  return h('section', {}, h('h2', {}, f.employerName, pill, h('span', { class: 'spacer' }),
+      active ? h('button', { onclick: () => act(() => api('/api/lender/agreements/' + f.id + '/pause', { paused: !f.paused }), f.paused ? 'New payouts are allowed again' : 'New payouts paused') }, f.paused ? 'Allow new payouts' : 'Pause new payouts') : null),
+    h('div', { class: 'row' }, h('div', {}, h('b', {}, R(a.owed)), ' owed of a ' + R(f.limit) + ' limit'),
+      h('div', { class: 'meter' }, h('i', { style: 'width:' + used + '%' })),
+      h('div', { class: 'muted small' }, R(f.fee) + ' a payout · each month repaid by the ' + nth(f.repayDay) + ' of the next')),
+    table(['Month', 'Payouts ', 'Paid to workers ', 'Your fees ', 'To be repaid ', 'By', ''], a.months.map(m => h('tr', {}, cell(month(m.period)), cell(String(m.payouts), 1),
+      cell(R(m.paidOut), 1), cell(R(m.fees), 1), cell(R(m.total), 1), cell(day(m.dueOn)), cell(h('span', { class: 'pill ' + state(m)[1] }, state(m)[0])))), 'No early pay has reached a worker yet'));
+}
+
+// One employer looking for a lender, with a form to make an offer
+function applicant(a) {
+  const record = a.monthsRepaid ? a.monthsRepaidOnTime + ' of ' + a.monthsRepaid + ' months repaid on time' : 'No repayment history on Mvuzo yet';
+  return h('div', { class: 'row' },
+    h('b', {}, a.name), a.lateNow ? h('span', { class: 'pill bad', style: 'margin-left:8px' }, 'Late on a repayment') : null,
+    h('div', { class: 'muted' }, a.workers + ' workers · they can take up to ' + Math.round(a.advanceLimitPct * 100) + '% of net pay early · ' + record),
+    h('div', { class: 'muted small', style: 'margin-top:4px' }, a.payroll.length ? a.payroll.map(p => month(p.period) + ': ' + p.workers + ' paid, ' + R(p.net) + ' net').join(' · ') : 'No payroll totals to show yet'),
+    a.offered ? h('div', { class: 'muted', style: 'margin-top:10px' }, 'You’ve made an offer. Waiting for their answer.')
+      : h('form', { class: 'inline', onsubmit: e => {
+        e.preventDefault(); const f = new FormData(e.target);
+        act(() => api('/api/lender/offers', { employerId: a.employerId, limit: +f.get('limit'), fee: +f.get('fee'), repayDay: +f.get('day') }), 'Offer sent');
+      } },
+        h('label', {}, 'Most they can owe (R)', h('input', { name: 'limit', type: 'number', min: 500, max: 10000000, step: '0.01', required: true, style: 'width:150px' })),
+        h('label', {}, 'Fee per payout (R)', h('input', { name: 'fee', type: 'number', min: 0, max: 100, step: '0.01', required: true, style: 'width:130px' })),
+        h('label', {}, 'Repaid by this day of the next month', h('input', { name: 'day', type: 'number', min: 1, max: 28, value: 5, required: true, style: 'width:90px' })),
+        h('button', { class: 'primary', type: 'submit' }, 'Send offer')));
+}
+
+// Refresh every 8 seconds
+function start() { clearInterval(timer); timer = setInterval(() => render().catch(() => {}), 8000); }
+if (key) render(true).then(start).catch(e => showSignIn(e.message)); else showSignIn();
+</script>
+</body>
+</html>

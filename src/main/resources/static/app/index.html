@@ -155,7 +155,7 @@
     if (res.status === 401) { localStorage.removeItem(TOKEN); token = null; showSignin('This link no longer works. Ask your manager for a new one.'); throw new Error('signed out'); }
     // Read the answer; if it's an error, raise it with the server's plain message
     const body = await res.json().catch(() => ({}));
-    if (!res.ok && res.status !== 422) throw new Error(body.message || 'Something went wrong. Try again.');
+    if (!res.ok && res.status !== 422) throw Object.assign(new Error(body.message || 'Something went wrong. Try again.'), { code: body.error });
     if (res.status === 422 && body.message) throw new Error(body.message);
     return body;
   }
@@ -195,7 +195,7 @@
     $('emp').textContent = me.employer;
     renderToday();
     // Don't redraw the cash-out form while someone may be typing; just refresh its figures
-    document.querySelectorAll('[data-available]').forEach(n => n.textContent = n.dataset.available + R(me.balance.available));
+    document.querySelectorAll('[data-available]').forEach(n => n.textContent = n.dataset.available + R(me.balance[n.dataset.field || 'available']));
     // Check quietly for new open shifts
     loadShifts(false);
   }
@@ -435,11 +435,13 @@
     const amount = h('input', { class: 'amount', inputmode: 'decimal', placeholder: '0.00', 'aria-label': 'Amount in rand' });
     const summary = h('div', { class: 'muted small' });
     const msg = h('div');
-    const send = h('button', { onclick: doSend }, 'Send to my bank');
+    const send = h('button', { onclick: doSend }, 'Agree and send to my bank');
     // After every change: update the summary, and only allow Send for an amount between the minimum and the most
     const refresh = () => {
       const v = +amount.value || 0, max = maxNow();
-      summary.textContent = v ? 'Fee ' + R(fee) + '. ' + R(v) + ' goes to your ' + me.bank + ' account.' : 'You can take up to ' + R(max) + ' (fee ' + R(fee) + ').';
+      // Say what comes off payday pay and who the money and the fee come from, before they agree
+      summary.textContent = b.paused ? '' : v ? R(v) + ' goes to your ' + me.bank + ' account. ' + R(v + fee) + ' comes off your pay on payday: ' + R(v) + ' plus a ' + R(fee) + ' fee'
+        + (b.funder ? ' to ' + b.funder + '.' : '.') : 'You can take up to ' + R(max) + ' (fee ' + R(fee) + ').';
       send.disabled = !(v >= +b.minPayout && v <= max);
     };
     // Typing a new amount starts a new request
@@ -455,15 +457,21 @@
       send.disabled = true;
       try {
         // Ask for the payout; then clear the form, say it's on its way, and watch for the bank's answer
-        const p = await api('/api/worker/payouts', { method: 'POST', headers: { 'Idempotency-Key': cashKey }, body: JSON.stringify({ amount: +amount.value }) });
+        const p = await api('/api/worker/payouts', { method: 'POST', headers: { 'Idempotency-Key': cashKey }, body: JSON.stringify({ amount: +amount.value, facilityId: b.facilityId }) });
         cashKey = null; amount.value = '';
         msg.replaceChildren(h('div', { class: 'ok' }, R(p.amount) + ' is on its way.'));
         watch(p.id, msg); await load(); refresh();
-      } catch (e) { msg.replaceChildren(h('div', { class: 'note' }, e.message)); send.disabled = false; }
+      } catch (e) {
+        // The funder or fee changed while the app was open: load the new terms and show them before trying again
+        if (e.code === 'terms_changed') { cashKey = null; await load(); await renderCash(); $('tab-cash').querySelector('.terms').replaceChildren(h('div', { class: 'note' }, e.message)); return; }
+        msg.replaceChildren(h('div', { class: 'note' }, e.message)); send.disabled = false;
+      }
     }
 
-    // Put the cash-out card together
-    const cash = h('div', { class: 'card' }, h('h3', {}, 'Send money to my bank'),
+    // Put the cash-out card together. When early pay is stopped, say so instead of the form.
+    const cash = b.paused ? h('div', { class: 'card' }, h('h3', {}, 'Send money to my bank'), h('div', { class: 'note' }, b.paused), msg)
+      : h('div', { class: 'card' }, h('h3', {}, 'Send money to my bank'), h('div', { class: 'terms' }),
+      b.funder ? h('div', { class: 'muted small', style: 'margin-bottom:8px' }, 'Paid by ' + b.funder + ', a lender your employer uses.') : null,
       h('div', { class: 'label', 'data-available': 'Available now: ' }, 'Available now: ' + R(b.available)), amount, h('div', {}, ...chips), summary,
       h('div', { style: 'margin-top:12px' }, send), msg);
 
@@ -501,7 +509,7 @@
         buy.disabled = false;
       } }, 'Buy with no fee');
       // Put the card together, leaving out the parts this product doesn't need
-      box.replaceChildren(...[h('h3', {}, 'Buy essentials, no fee'), h('div', { class: 'label', style: 'margin-bottom:8px', 'data-available': 'Paid from what you can take now: ' }, 'Paid from what you can take now: ' + R(b.available)),
+      box.replaceChildren(...[h('h3', {}, 'Buy essentials, no fee'), h('div', { class: 'label', style: 'margin-bottom:8px', 'data-available': 'You can spend: ', 'data-field': 'essentialsAvailable' }, 'You can spend: ' + R(b.essentialsAvailable)),
         h('div', {}, ...chips), nets, recipient, amount, buy, out].filter(Boolean));
     };
     render();

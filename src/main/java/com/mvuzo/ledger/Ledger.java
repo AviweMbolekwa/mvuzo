@@ -62,6 +62,8 @@ public class Ledger {
     public static String payoutClearing(UUID employerId) { return "payout_clearing:" + employerId; }
     // Fees earned on early payouts
     public static String feeIncome(UUID employerId) { return "fee_income:" + employerId; }
+    // What the employer owes one lender: early pay the lender sent to workers, plus the lender's fees
+    public static String lenderPayable(UUID employerId, UUID lenderId) { return "lender_payable:" + employerId + ":" + lenderId; }
 
     private final JdbcTemplate jdbc;
 

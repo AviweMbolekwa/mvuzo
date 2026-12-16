@@ -125,6 +125,7 @@
     <div class="error" id="gateError"></div>
     <button class="primary" type="submit">Open dashboard</button>
   </form>
+  <p class="small" style="margin:18px 0 0"><a href="/lender.html">Lender sign-in</a></p>
   </div>
 </div>
 
@@ -138,6 +139,7 @@
       <a href="#shifts" data-tab="shifts">Open shifts</a>
       <a href="#projects" data-tab="projects">Projects</a>
       <a href="#payroll" data-tab="payroll">Payroll</a>
+      <a href="#funding" data-tab="funding">Funding<span class="count" id="fundingCount" hidden></span></a>
       <a href="#settings" data-tab="settings">Settings</a>
     </nav>
     <div class="spacer"></div>
@@ -171,8 +173,8 @@
   // Which tab is open: the part after # in the address, Overview by default
   let tab = location.hash.slice(1) || 'overview';
   // dash = the dashboard data; fixes = time fixes; payrollPeriod = the month on the Payroll tab;
-  // timer = the auto-refresh; lastInvite = a new worker's app link, shown once
-  let dash = null, fixes = [], payrollPeriod = null, timer = null, lastInvite = null;
+  // money = who funds early pay; timer = the auto-refresh; lastInvite = a new worker's app link, shown once
+  let dash = null, fixes = [], money = null, payrollPeriod = null, timer = null, lastInvite = null;
 
   // A small helper that builds a piece of the page:
   // h('button', { onclick: go }, 'Save') makes a Save button that runs go() when clicked
@@ -221,7 +223,7 @@
     }).catch(() => {});
   }
   // Forget the key and the demo workers, stop refreshing, and go back to sign-in
-  function signOut() { sessionStorage.removeItem(KEY); sessionStorage.removeItem('mvuzo.demoWorkers'); key = null; clearInterval(timer); showPhones(); showGate(); }
+  function signOut() { sessionStorage.removeItem(KEY); sessionStorage.removeItem('mvuzo.demoWorkers'); sessionStorage.removeItem('mvuzo.demoLender'); key = null; clearInterval(timer); showPhones(); showGate(); }
   // "I have a key" shows the key box
   $('haveKey').addEventListener('click', () => { $('demoIntro').hidden = true; $('keyBox').hidden = false; $('keyInput').focus(); });
   // "Try the demo": ask the server for a fresh made-up company
@@ -237,6 +239,7 @@
       key = d.employerKey;
       sessionStorage.setItem(KEY, key);
       sessionStorage.setItem('mvuzo.demoWorkers', JSON.stringify(d.workers));
+      sessionStorage.setItem('mvuzo.demoLender', d.lenderLink);
       // Open the Overview, start refreshing, and show the workers' phone links
       location.hash = 'overview'; tab = 'overview';
       await render(true); start(); showPhones();
@@ -250,7 +253,9 @@
     if (!workers) return;
     $('phones').replaceChildren(h('b', {}, 'See it as a worker:'),
       ...workers.map(w => h('a', { href: w.link, target: '_blank', rel: 'noopener' }, w.name + ' \u2197')),
-      h('span', { class: 'muted' }, 'Opens their phone app in a new tab. Demo data is wiped at 03:00.'));
+      h('b', {}, 'or as the lender:'),
+      h('a', { href: sessionStorage.getItem('mvuzo.demoLender') || '/lender.html', target: '_blank', rel: 'noopener' }, 'Rooibos Capital \u2197'),
+      h('span', { class: 'muted' }, 'Each opens in a new tab. Demo data is wiped at 03:00.'));
   }
   // Signing in with a key: keep it only if the dashboard loads with it
   $('gateForm').addEventListener('submit', async e => {
@@ -266,8 +271,11 @@
 
   // Load the latest data and draw the open tab. force = redraw even if a form is being filled in.
   async function render(force) {
-    // Load the dashboard and the time fixes at the same time
-    [dash, fixes] = await Promise.all([api('/api/employer/dashboard'), api('/api/employer/corrections')]);
+    // Load the dashboard, the time fixes and the funding at the same time
+    [dash, fixes, money] = await Promise.all([api('/api/employer/dashboard'), api('/api/employer/corrections'), api('/api/employer/funding')]);
+    // The red number on the Funding tab: offers to answer and late repayments
+    const toDo = money.offers.length + money.agreements.flatMap(a => a.months).filter(m => m.state === 'LATE').length;
+    $('fundingCount').hidden = !toDo; $('fundingCount').textContent = toDo;
     // The red number on the Time fixes tab
     const waiting = fixes.filter(f => f.status === 'PENDING').length;
     $('fixCount').hidden = !waiting; $('fixCount').textContent = waiting;
@@ -283,7 +291,7 @@
     // The Payroll tab starts on last month
     payrollPeriod = payrollPeriod || dash.previousPeriod;
     // Which function draws which tab
-    const views = { overview, team, fixes: timeFixes, shifts, projects, payroll, settings };
+    const views = { overview, team, fixes: timeFixes, shifts, projects, payroll, funding, settings };
     const focused = document.activeElement && document.activeElement.closest('form');
     if (!force && focused && tab !== 'overview') return; // the background refresh leaves a half-filled form alone
     // Scrolled lists keep their place when the page redraws
@@ -561,6 +569,49 @@
     } catch (e) { toast(e.message); }
   }
 
+  // ---------- funding ----------
+  // "1st", "2nd", "5th" for a day of the month
+  const nth = n => n + (n % 10 === 1 && n !== 11 ? 'st' : n % 10 === 2 && n !== 12 ? 'nd' : n % 10 === 3 && n !== 13 ? 'rd' : 'th');
+  const onDay = d => new Date(d + 'T12:00:00Z').toLocaleDateString('en-ZA', { day: 'numeric', month: 'long' });
+  // The Funding tab: who pays for early pay, what's owed to a lender, and offers
+  function funding() {
+    const current = money.agreements.find(a => a.facility.status === 'ACTIVE');
+    const post = (path, body, done) => act(() => api('/api/employer/funding/' + path, { method: 'POST', body: JSON.stringify(body || {}) }), done);
+    // Why early pay is stopped, in full (workers only see that it's paused)
+    const why = current && { LENDER_PAUSED: current.facility.lenderName + ' has paused new early pay.', LENDER_NOT_VERIFIED: current.facility.lenderName + ' isn\u2019t verified right now, so its money can\u2019t be used.',
+      REPAYMENT_LATE: 'Early pay is stopped because a repayment is late. It starts again once the lender has been paid.', LIMIT_REACHED: 'The lender\u2019s limit is used up. Early pay starts again after your next repayment.' }[current.stop];
+    const words = { OPEN: ['Month still running', 'grey'], DUE: ['Due', 'amber'], SENDING: ['On its way', 'amber'], REPAID: ['Repaid', ''], LATE: ['Late', 'bad'] };
+
+    // Who pays now, with the way to change it
+    const now = current ? section('Early pay is funded by ' + current.facility.lenderName, 'NCR number ' + current.facility.lenderNcrNumber,
+        why ? h('div', { class: 'blockers' }, why) : null,
+        h('div', { class: 'sars' }, h('span', {}, 'You owe in total ', h('b', {}, R(money.agreements.reduce((t, a) => t + +a.owed, 0)))), h('span', {}, 'Left of the ' + R(current.facility.limit) + ' limit ', h('b', {}, R(current.room))),
+          h('span', {}, 'Workers pay ', h('b', {}, R(current.facility.fee)), ' a payout'), h('span', {}, 'Repay by the ', h('b', {}, nth(current.facility.repayDay)), ' of the next month')),
+        h('div', { class: 'bar' }, h('span', { class: 'muted' }, 'Approving payroll sends the lender its money. Open shifts, milestones and essentials still come from your own account.'), h('span', { class: 'spacer' }),
+          h('button', { onclick: () => confirm('End the agreement with ' + current.facility.lenderName + '? New early pay comes from your own account. You still owe ' + R(current.owed) + '.') && post('end', {}, 'Agreement ended. You fund early pay again.') }, 'End agreement')))
+      : section('You fund early pay', 'payouts come from your own account',
+        h('div', { class: 'bar', style: 'border-top:0' }, h('span', { style: 'max-width:640px' }, money.seeking
+            ? 'Verified lenders can see your company name, number of workers, monthly payroll totals and repayment record. They never see a worker\u2019s name.'
+            : 'A lender can pay for early pay instead, and you repay it on payday. If you agree, verified lenders see your company name, number of workers, monthly payroll totals and repayment record. They never see a worker\u2019s name.'),
+          h('span', { class: 'spacer' }),
+          h('button', money.seeking ? { onclick: () => post('seeking', { seeking: false }, 'Lenders can no longer see you') } : { class: 'primary', onclick: () => post('seeking', { seeking: true }, 'Lenders can see you now') },
+            money.seeking ? 'Stop looking' : 'Agree and look for a lender')));
+
+    // Offers to choose from
+    const offers = money.offers.length || money.seeking ? section('Offers', 'accepting one turns the others down',
+      table(['Lender', 'NCR number', 'Limit ', 'Fee workers pay ', 'You repay by', ' '], money.offers.map(o => h('tr', {}, cell(o.lenderName), cell(o.lenderNcrNumber), cell(R(o.limit), 1), cell(R(o.fee) + ' a payout', 1), cell('the ' + nth(o.repayDay) + ' of the next month'),
+        h('td', { class: 'num' }, h('button', { class: 'primary', onclick: () => confirm('Accept ' + o.lenderName + '? Your company must repay everything it pays your workers, plus its fees, by the ' + nth(o.repayDay) + ' of the month after.') && post('offers/' + o.id + '/accept', {}, o.lenderName + ' now funds early pay') }, 'Accept'), ' ',
+          h('button', { onclick: () => post('offers/' + o.id + '/decline', {}, 'Offer turned down') }, 'Decline')))), 'No offers yet. They show up here.')) : null;
+
+    // What was borrowed each month, from every lender so far
+    const months = money.agreements.flatMap(a => a.months.map(m => ({ ...m, f: a.facility }))).sort((x, y) => y.period.localeCompare(x.period));
+    const owed = money.agreements.length ? section('Repayments', 'early pay plus the lender\u2019s fees',
+      table(['Month', 'Lender', 'Payouts ', 'Paid to workers ', 'Fees ', 'To repay ', 'By', 'Status', ' '], months.map(m => h('tr', {}, cell(monthName(m.period)), cell(m.f.lenderName), cell(String(m.payouts), 1), cell(R(m.paidOut), 1), cell(R(m.fees), 1), cell(R(m.total), 1), cell(onDay(m.dueOn)),
+        cell(h('span', { class: 'pill ' + words[m.state][1] }, words[m.state][0])),
+        h('td', { class: 'num' }, m.state === 'DUE' || m.state === 'LATE' ? h('button', { class: m.state === 'LATE' ? 'primary' : '', onclick: () => post('repayments', { facilityId: m.f.id, period: m.period }, 'Repayment sent to ' + m.f.lenderName) }, 'Pay now') : null))), 'No early pay has been funded by a lender yet')) : null;
+    return [now, offers, owed].filter(Boolean);
+  }
+
   // ---------- settings ----------
   // The Settings tab
   function settings() {
@@ -573,7 +624,7 @@
     } },
       h('label', { style: 'flex-basis:100%' }, 'Business address, printed on payslips', h('input', { name: 'address', value: e.address || '', style: 'max-width:520px' })),
       h('label', {}, 'Workers can take up to (% of net earned)', h('input', { name: 'pct', type: 'number', min: 0, max: 100, value: Math.round(e.advanceLimitPct * 100), style: 'width:120px' })),
-      h('label', {}, 'Fee per early payout (R)', h('input', { name: 'fee', type: 'number', min: 0, max: 100, step: '0.01', value: e.payoutFee, style: 'width:120px' })),
+      h('label', {}, 'Fee per early payout you fund (R)', h('input', { name: 'fee', type: 'number', min: 0, max: 100, step: '0.01', value: e.payoutFee, style: 'width:120px' })),
       h('label', {}, 'Smallest payout (R)', h('input', { name: 'min', type: 'number', min: 1, step: '0.01', value: e.minPayout, style: 'width:120px' })),
       h('label', { class: 'field', style: 'flex-direction:row;align-items:center;gap:8px;color:var(--ink);font-size:13px;padding-bottom:8px' },
         h('input', { type: 'checkbox', name: 'sdl', checked: e.sdlLiable }), 'We pay SDL (annual payroll over R500,000)'),

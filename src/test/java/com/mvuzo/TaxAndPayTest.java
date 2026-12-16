@@ -15,7 +15,7 @@ class TaxAndPayTest {
 
     // A pay calculator with UIF at 1% on pay up to R17 712 a month
     private final PayCalculator calc = new PayCalculator(new MvuzoProperties(false, true, "data/test", "s", "http://x",
-            null, null, new MvuzoProperties.Uif(new BigDecimal("0.01"), new BigDecimal("17712.00")), null));
+            null, null, new MvuzoProperties.Uif(new BigDecimal("0.01"), new BigDecimal("17712.00")), null, false, ""));
 
     // A short way to write an exact rand amount: r("120.00")
     private static BigDecimal r(String v) { return new BigDecimal(v); }

@@ -7,6 +7,13 @@ cd "$(dirname "$0")"
 export JAVA_HOME="$(/usr/libexec/java_home -v 21)"
 MVN="$(command -v mvn || echo "$HOME/.local/java-tools/apache-maven-3.9.9/bin/mvn")"
 
+# The key for /staff.html, where lenders are checked. Made once and kept in data/, which never goes to GitHub.
+if [[ -z "${MVUZO_STAFF_KEY:-}" ]]; then
+  mkdir -p data
+  [[ -s data/staff-key.txt ]] || (umask 077; openssl rand -hex 24 > data/staff-key.txt)
+  export MVUZO_STAFF_KEY="$(cat data/staff-key.txt)"
+fi
+
 if [[ "${1:-}" == "--lan" ]]; then
   shift
   IP="$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null || true)"

@@ -37,6 +37,8 @@ mvuzo:
   uif:
     rate: 0.01
     monthly-ceiling: 17712.00
+  lender-sign-up: false
+  staff-key: ${MVUZO_STAFF_KEY:}
   public-demo:
     enabled: false
     per-visitor-per-hour: 5
@@ -50,6 +52,7 @@ spring:
       on-profile: dev
 mvuzo:
   seed-demo: true
+  lender-sign-up: true
   embedded-db:
     enabled: true
 

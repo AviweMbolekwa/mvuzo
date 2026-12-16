@@ -39,8 +39,9 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/worker")
 public class WorkerController {
 
-    // What the app sends to ask for early pay: just the amount
-    public record PayoutRequest(@NotNull BigDecimal amount) {}
+    // What the app sends to ask for early pay: the amount, and the lender's agreement the worker was shown
+    // (left out when the employer pays)
+    public record PayoutRequest(@NotNull BigDecimal amount, UUID facilityId) {}
 
     // What the app sends to ask for a time fix. kind is FORGOT_OUT (forgot to clock out)
     // or MISSED_SHIFT (worked but couldn't clock in); a missed shift also needs the site and start time
@@ -130,7 +131,7 @@ public class WorkerController {
                                                        @RequestHeader("Idempotency-Key") String key,
                                                        @Valid @RequestBody PayoutRequest req) {
         // Check the amount and record the request
-        PayoutService.RequestResult result = payouts.request(workerId, req.amount(), key);
+        PayoutService.RequestResult result = payouts.request(workerId, req.amount(), key, req.facilityId());
         // Hand it to the bank
         PayoutService.Payout payout = payouts.dispatch(result.payout().id());
         // 201 Created for a new payout; 200 OK when it was a repeat of one we already had

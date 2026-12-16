@@ -8,6 +8,7 @@ It also covers the money that doesn't wait for payday:
 
 - **Open shifts.** A manager posts an urgent shift with a bonus. Off-duty workers see it in the app, the first to tap it gets it, and the shift plus bonus is paid in full the moment they clock out.
 - **Essentials with no fee.** Airtime, data, prepaid electricity or a grocery voucher, bought from wages already earned.
+- **Lender funding.** Early pay comes from the employer's account, or from a registered credit provider the employer has an agreement with. The lender pays the worker, and the employer pays the lender back on payday. Mvuzo never holds the money.
 - **Project budgets.** The employer sets a budget aside for a job. When a manager verifies a milestone, the workers on it are paid their share straight away.
 
 And the two things workers ask about most:
@@ -31,12 +32,14 @@ The worker app is at http://localhost:8080/app/. Phones only allow GPS and the c
 ./run.sh --lan   # adds https://<your computer's IP>:8443 with a self-signed certificate
 ```
 
+The lender's page is at http://localhost:8080/lender.html (the demo lender's link is in the same credentials file). New lenders are checked at http://localhost:8080/staff.html with the key in `data/staff-key.txt`.
+
 In the demo, the app also offers "pretend I'm at the site" and a placeholder photo, so it can be tried at a desk.
 
 Needs Java 21 and Maven. No Docker or database install.
 
 ```bash
-mvn test   # 30 tests, against a real PostgreSQL
+mvn test   # 41 tests, against a real PostgreSQL
 ```
 
 ## The public demo
@@ -54,6 +57,8 @@ Every action posts a journal to an append-only ledger. Debits are positive, cred
 | Shift verified at clock-out | Wages expense (gross) · UIF expense (employer's 1%) | Worker's wages payable (net) · PAYE payable · UIF payable (both halves) |
 | Worker takes an early payout | Worker's wages payable (amount + fee) | Payout clearing · Fee income |
 | Bank confirms the payout | Payout clearing | Employer bank |
+| Same two steps, funded by a lender | Worker's wages payable (amount + fee), then Payout clearing | Payout clearing · Owed to lender (fee), then Owed to lender (amount) |
+| Employer repays the lender | Owed to lender | Employer bank |
 | Bank rejects the payout | Payout clearing · Fee income | Worker's wages payable (a reversal) |
 | Month locked | PAYE difference between estimate and final, either way |  |
 | Payroll approved | Worker's wages payable (what's left) | Employer bank |
@@ -71,6 +76,10 @@ PostgreSQL enforces this. A deferred constraint trigger rejects any transaction 
 - **Clock-in:** the worker must be inside the site's geofence, with GPS accuracy of 100 m or better, and the selfie must be a new photo (a reused image is rejected by its SHA-256 hash). Rejected attempts are kept and shown to the manager with the reason.
 - **Pay:** gross = minutes × hourly rate. During the month PAYE is withheld at the worker's effective rate on their expected monthly earnings, so an early payout never includes money owed to SARS. UIF is 1% from the worker and 1% from the employer, capped at R177.12 a month each.
 - **Early payouts:** up to the employer's limit (50% in the demo) of net pay earned this month, less what's already been taken, including fees. Every request needs an `Idempotency-Key`: sending it again returns the first payout instead of paying twice. Requests for the same worker are serialised with a row lock, so parallel requests can't overdraw.
+- **Lenders:** nobody can fund anything until Mvuzo staff have checked their number on the National Credit Regulator's register. They see an employer only if it agreed, and then only totals: no worker names, and no month with fewer than three people in it.
+- **Lender limits:** what an employer owes (payouts on their way and fees included) can't pass the lender's limit. Payouts under one agreement are serialised with a row lock, so workers asking at the same moment can't pass it together.
+- **Late repayments:** each month is due on the agreed day of the next month, whether or not payroll was run. From the day after, lender-funded early pay stops until the lender has been paid, and the employer can't accept another lender's offer. Workers are told early pay is paused, not why. Open shifts, milestones and essentials still come from the employer and carry on.
+- **The worker's agreement:** the app shows who pays, the fee and what comes off payday pay. The request names the agreement the worker saw, and it's refused if the funder has changed since.
 - **Bank webhooks:** signed with HMAC-SHA256 and checked in constant time. Duplicates are ignored; a settled payout can't later be marked failed.
 - **Open shifts:** a worker can't take a shift while clocked in, or one that overlaps a shift they already have. When several tap at once, row locks let exactly one win; the rest are told someone else took it. They can clock in from 30 minutes before the start.
 - **Paid in full:** open shifts and milestones don't count towards the early-pay limit and carry no fee. The limit applies only to ordinary shift pay.
@@ -108,12 +117,18 @@ Employer endpoints take `X-Api-Key`. Worker endpoints take `Authorization: Beare
 | `POST /api/employer/payroll/{yyyy-mm}/lock`, `/approve` | Close the month, then settle it |
 | `GET /api/employer/payroll/{yyyy-mm}/bank-file` | CSV of salary payments |
 | `GET /api/employer/ledger` | Trial balance |
+| `GET /api/employer/funding` | Who funds early pay, offers, what's owed month by month |
+| `POST /api/employer/funding/seeking`, `/offers/{id}/accept`, `…/{id}/decline`, `/end`, `/repayments` | Agree to be shown to lenders; answer an offer; end the agreement; pay a month back |
+| `POST /api/lenders/sign-up` | Open a lender account (returns the key once); off on the public demo |
+| `GET /api/lender/dashboard`, `POST /api/lender/offers`, `…/{id}/withdraw`, `/api/lender/agreements/{id}/pause` | The lender's page. Needs `X-Lender-Key` |
+| `GET /api/staff/lenders`, `POST …/{id}/status` | Verify or suspend a lender. Needs `X-Staff-Key`; off unless `MVUZO_STAFF_KEY` is set |
 | `POST /webhooks/payouts` | Bank settlement events, `X-Mvuzo-Signature` required |
 
 ## What's simulated
 
 - **Vouchers:** airtime, data, electricity and grocery codes are random numbers. A real launch needs a VAS provider.
 - **Payouts:** the bank is a stand-in that calls the webhook back after 1.5 seconds. Accounts ending in 0000 fail, so the reversal path can be seen. A real launch needs a licensed payment partner and a check of how South African rules treat earned-wage access.
+- **Lenders:** the demo lender is made up, and repayments go through the same stand-in bank. Before real money: legal advice on the National Credit Act (including whether Mvuzo itself must register, and what a worker must sign for the deduction), a signed repayment agreement with each employer, and a payment partner that can pay out of each lender's own account. Mvuzo's own charge to lenders or employers isn't built.
 - **Selfies:** stored and checked for reuse, but not matched against the worker's face.
 - **PAYE:** salary-only. No medical aid credits, retirement fund deductions or directives. Bonuses and milestones are taxed at the worker's effective rate during the month and trued up at month end like the rest of their pay.
 - **Overtime:** every hour is paid at the ordinary rate. Overtime, Sunday and public-holiday rates aren't calculated; the payslip shows Sunday hours and says so.
@@ -130,9 +145,10 @@ src/main/java/com/mvuzo/
   ledger/    double-entry ledger
   payout/    early payouts, instant payouts, essentials, bank provider, signed webhooks
   payroll/   month-end lock, SDL, EMP201, approve, bank file, payslips
+  funding/   lenders, offers, limits, repayments, staff checks
   employer/  employers, sites, workers, projects, dashboard API
   dev/       demo data
 src/main/resources/db/migration/   schema, ledger triggers
-src/main/resources/static/         employer dashboard
+src/main/resources/static/         employer dashboard, lender page (lender.html), staff page (staff.html)
 src/main/resources/static/app/     worker phone app (installable PWA) and the printable payslip
 ```

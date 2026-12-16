@@ -39,12 +39,22 @@ public class FakePayoutProvider implements PayoutProvider {
 
     @Override
     public String send(Instruction instruction) {
+        // Accounts ending in 0000 pretend to be closed, so the payment fails
+        return accept("0000".equals(instruction.accountLast4()));
+    }
+
+    @Override
+    public String repayLender(Repayment repayment) {
+        // The pretend employer always has the money
+        return accept(false);
+    }
+
+    // Take a payment in, and answer on the webhook a moment later
+    private String accept(boolean fail) {
         // Make up a reference number, like a real bank would give us
         String ref = "fake_" + UUID.randomUUID().toString().replace("-", "").substring(0, 20);
         // In normal use, answer by ourselves after a short delay (tests switch this off)
         if (props.fakeProvider().autoSettle()) {
-            // Accounts ending in 0000 pretend to be closed, so the payment fails
-            boolean fail = "0000".equals(instruction.accountLast4());
             scheduler.schedule(() -> callWebhook(ref, fail), props.fakeProvider().delayMs(), TimeUnit.MILLISECONDS);
         }
         return ref;

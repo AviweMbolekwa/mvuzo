@@ -8,6 +8,7 @@ import com.mvuzo.common.Money;
 import com.mvuzo.common.Times;
 import com.mvuzo.employer.Directory;
 import com.mvuzo.employer.Directory.Worker;
+import com.mvuzo.funding.RepaymentService;
 import com.mvuzo.ledger.Ledger;
 import com.mvuzo.ledger.Ledger.Kind;
 import com.mvuzo.pay.PayCalculator;
@@ -60,13 +61,16 @@ public class PayrollService {
     private final Directory directory;
     private final PayCalculator pay;
     private final Ledger ledger;
+    private final RepaymentService repayments;
 
-    public PayrollService(JdbcTemplate jdbc, Clock clock, Directory directory, PayCalculator pay, Ledger ledger) {
+    public PayrollService(JdbcTemplate jdbc, Clock clock, Directory directory, PayCalculator pay, Ledger ledger,
+                          RepaymentService repayments) {
         this.jdbc = jdbc;
         this.clock = clock;
         this.directory = directory;
         this.pay = pay;
         this.ledger = ledger;
+        this.repayments = repayments;
     }
 
     /** The saved run if the month is locked, otherwise a live preview. */
@@ -163,6 +167,8 @@ public class PayrollService {
         // Mark the month approved
         jdbc.update("update payroll_run set status = 'APPROVED', approved_at = ? where id = ?",
                 Times.db(clock.instant()), row.id());
+        // Payday is also when a lender who funded this month's early pay is paid back
+        repayments.repayMonth(employerId, period);
         return get(employerId, period);
     }
 

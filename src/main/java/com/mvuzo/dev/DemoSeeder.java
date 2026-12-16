@@ -46,6 +46,8 @@ public class DemoSeeder implements ApplicationRunner {
 
                 Employer dashboard key (paste it at http://localhost:8080):
                 """).append(built.employerKey())
+                .append("\n\nLender page (funds this company's early pay):\nhttp://localhost:8080/lender.html#k=")
+                .append(built.lenderKey())
                 .append("\n\nWorker app links (open one on a phone or in a private window):\n");
         // Then one line per worker with their personal app link
         for (DemoCompany.Login l : built.workers()) {

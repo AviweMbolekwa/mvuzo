@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="icon" href="/app/icon.svg">
+<link rel="stylesheet" href="/ui.css">
+<title>Mvuzo · Staff</title>
+</head>
+<body>
+<div id="gate" class="gate">
+  <div class="mark" style="font-size:22px">mvuzo<span>.</span></div>
+  <h1>Staff sign-in</h1>
+  <p>For checking lenders before they can fund early pay.</p>
+  <form id="form">
+    <label>Staff key <input id="key" type="password" autocomplete="off" required></label>
+    <div class="error" id="error" role="alert"></div>
+    <button class="primary" type="submit">Sign in</button>
+  </form>
+</div>
+<main id="main" hidden></main>
+<div class="toast" id="toast" role="status"></div>
+
+<script type="module">
+import { $, date, h, section, table, cell, toast, call } from '/ui.js';
+// The key stays in memory only, so closing or reloading the page signs out
+let key = null;
+const api = (path, body) => call(path, { 'X-Staff-Key': key }, body);
+
+async function render() {
+  const lenders = await api('/api/staff/lenders');
+  // Record a decision, then redraw
+  const decide = async (l, status, done) => { try { await api('/api/staff/lenders/' + l.id + '/status', { status }); toast(done); await render(); } catch (e) { toast(e.message); } };
+  const pill = { PENDING: ['To check', 'amber'], VERIFIED: ['Verified', ''], SUSPENDED: ['Suspended', 'bad'] };
+  $('gate').hidden = true; $('main').hidden = false;
+  $('main').replaceChildren(section('Lenders', 'find the number on the NCR’s register and match the name before you verify',
+    table(['Name', 'NCR number', 'Email', 'Signed up', 'Status', ' '], lenders.map(l => h('tr', {}, cell(l.name), cell(l.ncrNumber), cell(l.contactEmail), cell(date(l.createdAt)),
+      cell(h('span', { class: 'pill ' + pill[l.status][1] }, pill[l.status][0])),
+      h('td', { class: 'num' }, l.status !== 'VERIFIED' ? h('button', { class: 'primary', onclick: () => decide(l, 'VERIFIED', l.name + ' can now fund employers') }, 'Verify') : null, ' ',
+        l.status !== 'SUSPENDED' ? h('button', { onclick: () => decide(l, 'SUSPENDED', l.name + ' is suspended') }, 'Suspend') : null))), 'No lenders yet')),
+    h('p', { class: 'muted small' }, 'The register is on the National Credit Regulator’s site: ', h('a', { href: 'https://www.ncr.org.za', target: '_blank', rel: 'noopener' }, 'ncr.org.za'), '.'));
+}
+$('form').addEventListener('submit', async e => {
+  e.preventDefault(); key = $('key').value.trim();
+  try { await render(); $('key').value = ''; } catch (x) { key = null; $('error').textContent = x.status === 401 ? 'That key wasn’t accepted.' : x.message; }
+});
+</script>
+</body>
+</html>

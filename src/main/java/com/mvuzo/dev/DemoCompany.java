@@ -5,6 +5,7 @@ import com.mvuzo.common.Times;
 import com.mvuzo.employer.Directory;
 import com.mvuzo.payout.PayoutService;
 import com.mvuzo.employer.ProjectService;
+import com.mvuzo.funding.FundingService;
 import com.mvuzo.work.ClockService;
 import com.mvuzo.work.OpenShiftService;
 import com.mvuzo.work.CorrectionService;
@@ -60,6 +61,7 @@ public class DemoCompany {
     private final ProjectService projects;
     private final PayrollService payroll;
     private final CorrectionService corrections;
+    private final FundingService funding;
     // Random numbers make each demo a little different (times, GPS positions, days off)
     private final Random random = new Random();
     // Lets us save many shifts in one transaction
@@ -68,15 +70,16 @@ public class DemoCompany {
     // A worker's name and their app token
     public record Login(String name, String token) {}
 
-    // What was built: the company, its sign-in key, the workers' logins and how many shifts
-    public record Built(UUID employerId, String employerKey, List<Login> workers, int shifts) {}
+    // What was built: the company, its sign-in key, its lender's key, the workers' logins and how many shifts
+    public record Built(UUID employerId, String employerKey, String lenderKey, List<Login> workers, int shifts) {}
 
     public DemoCompany(Directory directory, ClockService clockService, PayoutService payouts, Clock clock,
                       OpenShiftService openShifts, ProjectService projects, PayrollService payroll,
-                      CorrectionService corrections, PlatformTransactionManager txManager) {
+                      CorrectionService corrections, FundingService funding, PlatformTransactionManager txManager) {
         this.history = new TransactionTemplate(txManager);
         this.payroll = payroll;
         this.corrections = corrections;
+        this.funding = funding;
         this.directory = directory;
         this.clockService = clockService;
         this.payouts = payouts;
@@ -160,10 +163,19 @@ public class DemoCompany {
             clockService.clockIn(workers.get(i), request(site.id()), startToday.plus(Duration.ofMinutes(i)));
         }
 
+        // A made-up lender, already checked, funds early pay: up to R20 000 owed at a time, R8 a payout,
+        // repaid by the 5th of the next month. The number starts with DEMO so it can't be mistaken for a real one.
+        var lender = funding.createLender("Rooibos Capital (demo)", "DEMO-" + UUID.randomUUID().toString().substring(0, 8),
+                "lender@example.com");
+        funding.setStatus(lender.value().id(), "VERIFIED");
+        funding.setSeeking(emp, true);
+        var offer = funding.offer(lender.value().id(), emp, new BigDecimal("20000.00"), new BigDecimal("8.00"), 5);
+        UUID agreement = funding.accept(emp, offer.id()).id();
+
         // Three early payouts
-        requestPayout(workers.get(0), "300.00");
-        requestPayout(workers.get(3), "200.00"); // account 0000: the fake bank fails it and it is reversed
-        requestPayout(workers.get(2), "250.00");
+        requestPayout(workers.get(0), "300.00", agreement);
+        requestPayout(workers.get(3), "200.00", agreement); // account 0000: the fake bank fails it and it is reversed
+        requestPayout(workers.get(2), "250.00", agreement);
 
         // An urgent shift nobody has taken yet, and one Lerato has already claimed
         // Tomorrow's date, for the open shifts
@@ -191,13 +203,13 @@ public class DemoCompany {
 
         // Note how long it took, and hand back the sign-in details
         log.info("Built demo company in {} ms ({} shifts)", (System.nanoTime() - started) / 1_000_000, shifts);
-        return new Built(emp, employer.secret(), logins, shifts);
+        return new Built(emp, employer.secret(), lender.secret(), logins, shifts);
     }
 
     // Ask for early pay and send it to the pretend bank (skipped if the worker hasn't earned enough)
-    private void requestPayout(UUID workerId, String amount) {
+    private void requestPayout(UUID workerId, String amount, UUID agreement) {
         try {
-            var result = payouts.request(workerId, new BigDecimal(amount), "seed-" + UUID.randomUUID());
+            var result = payouts.request(workerId, new BigDecimal(amount), "seed-" + UUID.randomUUID(), agreement);
             payouts.dispatch(result.payout().id());
         } catch (ApiException e) {
             log.info("Skipped a demo payout: {}", e.getMessage());

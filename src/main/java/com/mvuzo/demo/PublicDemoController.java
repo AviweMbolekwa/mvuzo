@@ -90,6 +90,7 @@ public class PublicDemoController {
         // Answer with the employer key and a link to each worker's phone app
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("employerKey", built.employerKey());
+        body.put("lenderLink", "/lender.html#k=" + built.lenderKey());
         body.put("workers", built.workers().stream()
                 .map(w -> Map.of("name", w.name(), "link", "/app/#t=" + w.token())).toList());
         return body;

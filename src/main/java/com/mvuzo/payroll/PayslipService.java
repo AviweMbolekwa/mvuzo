@@ -139,7 +139,13 @@ public class PayslipService {
         deductions.add(new Line("Income tax (PAYE)", "Paid to SARS for you", paye));
         deductions.add(new Line("UIF", "Unemployment Insurance Fund, 1% of pay", uif));
         if (fees.signum() > 0) {
-            deductions.add(new Line("Early-pay fees", rand(e.payoutFee()) + " for each early payment to your bank", fees));
+            // Say who the fees were paid to: a lender's name, or the employer
+            String funders = jdbc.queryForObject("""
+                    select string_agg(distinct coalesce(l.name, ?), ' and ') from payout p
+                    left join facility f on f.id = p.facility_id left join lender l on l.id = f.lender_id
+                    where p.worker_id = ? and p.pay_period = ? and p.status = 'SETTLED' and p.fee > 0""",
+                    String.class, e.name(), w.id(), p);
+            deductions.add(new Line("Early-pay fees", "Paid to " + funders + " for early payments to your bank", fees));
         }
         // Total taken off the pay
         BigDecimal totalDeductions = paye.add(uif).add(fees);

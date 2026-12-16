@@ -9,6 +9,7 @@ import com.mvuzo.common.Times;
 import com.mvuzo.employer.Directory;
 import com.mvuzo.employer.Directory.Employer;
 import com.mvuzo.employer.Directory.Worker;
+import com.mvuzo.funding.FundingService;
 import com.mvuzo.ledger.Ledger;
 import com.mvuzo.ledger.Ledger.Kind;
 import java.math.BigDecimal;
@@ -17,6 +18,7 @@ import java.time.Instant;
 import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -32,7 +34,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 /**
  * Money paid to workers before payday.
  * <ul>
- *   <li>ADVANCE: the worker takes up to the employer's limit (for example 50%) of net pay earned so far.</li>
+ *   <li>ADVANCE: the worker takes up to the employer's limit (for example 50%) of net pay earned so far.
+ *       Paid from the employer's account, or by a lender the employer has an agreement with.</li>
  *   <li>ESSENTIAL: airtime, data, electricity or groceries bought from the same limit, with no fee.</li>
  *   <li>BOUNTY: 100% of an open shift's pay plus its bonus, sent at clock-out.</li>
  *   <li>MILESTONE: 100% of a worker's share of a verified project milestone, paid from the project's escrow.</li>
@@ -45,16 +48,19 @@ public class PayoutService {
 
     // What a worker has earned this month and what they can take now.
     // advanceBase = net pay that early pay can come from; advanceLimit = the employer's share of that (such as 50%);
-    // alreadyTaken = early pay so far (fees included); available = what's left to take; owedAtPayday = still to come
+    // alreadyTaken = early pay so far (fees included); available = what's left to take; owedAtPayday = still to come;
+    // essentialsAvailable = what's left for essentials, which the employer always pays for;
+    // facilityId and funder = the lender paying for early pay (null = the employer); paused = why it's stopped, if it is
     public record Balance(String period, BigDecimal earnedGross, BigDecimal earnedNet, BigDecimal paidInstantly,
                           BigDecimal advanceBase, BigDecimal limitPct, BigDecimal advanceLimit,
                           BigDecimal alreadyTaken, BigDecimal available, BigDecimal owedAtPayday,
-                          BigDecimal fee, BigDecimal minPayout) {}
+                          BigDecimal fee, BigDecimal minPayout, BigDecimal essentialsAvailable, UUID facilityId,
+                          String funder, String paused) {}
 
     // One payout, as the screens show it
     public record Payout(UUID id, UUID workerId, String kind, String period, BigDecimal amount, BigDecimal fee,
                          String status, String providerRef, String failureReason, String product, String recipient,
-                         String voucherCode, UUID projectId, Instant createdAt, Instant settledAt) {}
+                         String voucherCode, UUID projectId, UUID facilityId, Instant createdAt, Instant settledAt) {}
 
     // A payout, and whether this request was a repeat of one we already had
     public record RequestResult(Payout payout, boolean replayed) {}
@@ -68,22 +74,26 @@ public class PayoutService {
             rs.getString("pay_period"), Money.round(rs.getBigDecimal("amount")), Money.round(rs.getBigDecimal("fee")),
             rs.getString("status"), rs.getString("provider_ref"), rs.getString("failure_reason"),
             rs.getString("product"), rs.getString("recipient"), rs.getString("voucher_code"),
-            rs.getObject("project_id", UUID.class), Times.instant(rs, "created_at"), Times.instant(rs, "settled_at"));
+            rs.getObject("project_id", UUID.class), rs.getObject("facility_id", UUID.class),
+            Times.instant(rs, "created_at"), Times.instant(rs, "settled_at"));
 
     private final JdbcTemplate jdbc;
     private final Clock clock;
     private final Directory directory;
     private final Ledger ledger;
+    private final FundingService funding;
     private final PayoutProvider provider;
     private final Essentials essentials;
     private final TransactionTemplate tx;
 
-    public PayoutService(JdbcTemplate jdbc, Clock clock, Directory directory, Ledger ledger, PayoutProvider provider,
+    public PayoutService(JdbcTemplate jdbc, Clock clock, Directory directory, Ledger ledger, FundingService funding,
+                         PayoutProvider provider,
                          Essentials essentials, TransactionTemplate tx) {
         this.jdbc = jdbc;
         this.clock = clock;
         this.directory = directory;
         this.ledger = ledger;
+        this.funding = funding;
         this.provider = provider;
         this.essentials = essentials;
         this.tx = tx;
@@ -92,11 +102,12 @@ public class PayoutService {
     // A worker's balance for this month
     public Balance balance(UUID workerId) {
         Worker worker = directory.worker(workerId);
-        return balance(worker, directory.employer(worker.employerId()), Times.period(clock.instant()));
+        return balance(worker, directory.employer(worker.employerId()), Times.period(clock.instant()),
+                funding.terms(worker.employerId()));
     }
 
-    // Work out a worker's balance for a month
-    Balance balance(Worker worker, Employer employer, YearMonth period) {
+    // Work out a worker's balance for a month. terms = the lender's terms, or null when the employer pays.
+    Balance balance(Worker worker, Employer employer, YearMonth period, FundingService.Terms terms) {
         String p = period.toString();
         UUID w = worker.id();
         // Add up this month's shifts (and, separately, the net from open shifts, which are paid in full)
@@ -126,19 +137,40 @@ public class PayoutService {
         BigDecimal instantPaid = Money.round((BigDecimal) paid.get("instant"));
         // The limit (such as 50% of that, rounded down), what's left of it, and what's still to come on payday
         BigDecimal limit = Money.floor(base.multiply(employer.advanceLimitPct()));
-        BigDecimal available = Money.round(limit.subtract(taken).max(BigDecimal.ZERO));
+        BigDecimal left = Money.round(limit.subtract(taken).max(BigDecimal.ZERO));
+        // With a lender, early pay also stays within what's left of the lender's limit, and stops when the lender's does
+        BigDecimal available = terms == null ? left : terms.stop() != null ? Money.ZERO : left.min(terms.room());
+        BigDecimal fee = terms == null ? employer.payoutFee() : terms.facility().fee();
         BigDecimal owed = Money.round(net.subtract(instantPaid).subtract(taken));
         return new Balance(p, gross, net, instantPaid, base, employer.advanceLimitPct(), limit, taken, available,
-                owed, employer.payoutFee(), employer.minPayout());
+                owed, fee, employer.minPayout(), left, terms == null ? null : terms.facility().id(),
+                terms == null ? null : terms.facility().lenderName(), terms == null ? null : pausedMessage(terms.stop()));
+    }
+
+    // What a worker is told when early pay is stopped. It never mentions the employer's own debts.
+    private static String pausedMessage(FundingService.Stop stop) {
+        if (stop == null) return null;
+        return (stop == FundingService.Stop.LIMIT_REACHED
+                ? "Early pay has reached its limit for now." : "Early pay is paused right now.")
+                + " What you've earned is still owed to you on payday.";
     }
 
     /**
      * An early payout from the advance limit. Sending the same Idempotency-Key again returns the
      * first payout instead of paying twice.
      */
-    // A worker asks for early pay
+    // A worker asks for early pay that their employer pays for
     @Transactional
     public RequestResult request(UUID workerId, BigDecimal amount, String idempotencyKey) {
+        return request(workerId, amount, idempotencyKey, null);
+    }
+
+    /**
+     * The same, saying which agreement the worker was shown and agreed to (null = the employer's own money).
+     * If the funder has changed since, nothing is paid until they've seen the new one.
+     */
+    @Transactional
+    public RequestResult request(UUID workerId, BigDecimal amount, String idempotencyKey, UUID agreedFacilityId) {
         // Check the request id and the amount
         checkKey(idempotencyKey);
         checkAmount(amount);
@@ -151,27 +183,39 @@ public class PayoutService {
         Employer employer = directory.employer(worker.employerId());
         YearMonth period = Times.period(clock.instant());
         assertPeriodOpen(employer.id(), period);
-        Balance balance = balance(worker, employer, period);
+        // Hold the lender's agreement, so payouts under it run one at a time and can't pass its limit together
+        FundingService.Terms terms = funding.lockTerms(employer.id());
+        Balance balance = balance(worker, employer, period, terms);
+        // The worker must have agreed to this funder and fee
+        if (!Objects.equals(balance.facilityId(), agreedFacilityId)) {
+            throw ApiException.conflict("terms_changed", "Who pays for early pay has changed. Check the fee and try again.");
+        }
+        // Stopped: paused, late, or the lender's limit is used up
+        if (balance.paused() != null) {
+            throw ApiException.unprocessable("early_pay_paused", balance.paused());
+        }
+        BigDecimal fee = balance.fee();
         BigDecimal value = Money.round(amount);
         // Not below the employer's minimum
         if (value.compareTo(employer.minPayout()) < 0) {
             throw ApiException.unprocessable("below_minimum", "The smallest payout is R" + employer.minPayout());
         }
         // The amount plus the fee must fit in what's available
-        BigDecimal total = value.add(employer.payoutFee());
+        BigDecimal total = value.add(fee);
         if (total.compareTo(balance.available()) > 0) {
             throw ApiException.unprocessable("insufficient_earned_wages",
                     "You can take up to R%s right now (fee R%s included)".formatted(
-                            balance.available().subtract(employer.payoutFee()).max(BigDecimal.ZERO),
-                            employer.payoutFee()));
+                            balance.available().subtract(fee).max(BigDecimal.ZERO), fee));
         }
         // Save the payout as PENDING
-        UUID id = insert(workerId, "ADVANCE", idempotencyKey, period, value, employer.payoutFee(), null, null, null);
-        // In the ledger: the worker is owed less (amount + fee); the amount is on its way; the fee is income
+        UUID id = insert(workerId, "ADVANCE", idempotencyKey, period, value, fee, null, null, null, agreedFacilityId);
+        // In the ledger: the worker is owed less (amount + fee) and the amount is on its way.
+        // The fee belongs to whoever put up the money: income for the employer, or owed to the lender.
         ledger.post("PAYOUT_REQUESTED", id, worker.fullName() + " early payout R" + value, List.of(
                 debit(Ledger.wagesPayable(workerId), Kind.LIABILITY, total),
                 credit(Ledger.payoutClearing(employer.id()), Kind.LIABILITY, value),
-                credit(Ledger.feeIncome(employer.id()), Kind.INCOME, employer.payoutFee())));
+                terms == null ? credit(Ledger.feeIncome(employer.id()), Kind.INCOME, fee)
+                        : credit(Ledger.lenderPayable(employer.id(), terms.facility().lenderId()), Kind.LIABILITY, fee)));
         return new RequestResult(find(id), false);
     }
 
@@ -195,13 +239,14 @@ public class PayoutService {
         Employer employer = directory.employer(worker.employerId());
         YearMonth period = Times.period(clock.instant());
         assertPeriodOpen(employer.id(), period);
-        if (value.compareTo(balance(worker, employer, period).available()) > 0) {
+        BigDecimal left = balance(worker, employer, period, funding.terms(employer.id())).essentialsAvailable();
+        if (value.compareTo(left) > 0) {
             throw ApiException.unprocessable("insufficient_earned_wages",
-                    "You can spend up to R" + balance(worker, employer, period).available() + " right now");
+                    "You can spend up to R" + left + " right now");
         }
         // Save the purchase, and record it in the ledger like early pay
         String to = recipient == null ? null : recipient.replace(" ", "");
-        UUID id = insert(workerId, "ESSENTIAL", idempotencyKey, period, value, Money.ZERO, label, to, null);
+        UUID id = insert(workerId, "ESSENTIAL", idempotencyKey, period, value, Money.ZERO, label, to, null, null);
         ledger.post("ESSENTIAL_BOUGHT", id, worker.fullName() + " bought " + label + " R" + value, List.of(
                 debit(Ledger.wagesPayable(workerId), Kind.LIABILITY, value),
                 credit(Ledger.payoutClearing(employer.id()), Kind.LIABILITY, value)));
@@ -229,7 +274,7 @@ public class PayoutService {
         if (value.signum() <= 0) return null;
         YearMonth period = Times.period(clock.instant());
         // Save the payout (no fee) and record it in the ledger
-        UUID id = insert(worker.id(), kind, idempotencyKey, period, value, Money.ZERO, null, null, projectId);
+        UUID id = insert(worker.id(), kind, idempotencyKey, period, value, Money.ZERO, null, null, projectId, null);
         ledger.post("PAYOUT_REQUESTED", id, memo, List.of(
                 debit(Ledger.wagesPayable(worker.id()), Kind.LIABILITY, value),
                 credit(Ledger.payoutClearing(worker.employerId()), Kind.LIABILITY, value)));
@@ -268,7 +313,7 @@ public class PayoutService {
         try {
             // Ask the bank to pay, and keep the bank's reference
             String ref = provider.send(new PayoutProvider.Instruction(p.id(), p.amount(), worker.fullName(),
-                    worker.bankName(), worker.accountLast4(), "MVUZO " + p.period()));
+                    worker.bankName(), worker.accountLast4(), "MVUZO " + p.period(), lenderOf(p)));
             jdbc.update("update payout set provider_ref = ? where id = ?", ref, payoutId);
         } catch (RuntimeException e) {
             // The bank refused straight away: give the money back
@@ -296,14 +341,19 @@ public class PayoutService {
         if (status.equals("SETTLED")) {
             Worker worker = directory.worker(p.workerId());
             UUID emp = worker.employerId();
-            // Milestone pay comes out of the project's escrow; everything else from the employer's account
-            String source = p.projectId() != null ? Ledger.escrowCash(emp, p.projectId()) : Ledger.employerBank(emp);
+            // Milestone pay comes out of the project's escrow, and lender-funded pay is now owed to the lender
+            // (the employer's account isn't touched until it pays them back). The rest is the employer's money.
+            UUID lender = lenderOf(p);
+            Ledger.Leg source = p.projectId() != null
+                    ? credit(Ledger.escrowCash(emp, p.projectId()), Kind.ASSET, p.amount())
+                    : lender != null ? credit(Ledger.lenderPayable(emp, lender), Kind.LIABILITY, p.amount())
+                    : credit(Ledger.employerBank(emp), Kind.ASSET, p.amount());
             jdbc.update("update payout set status = 'SETTLED', settled_at = ? where id = ?",
                     Times.db(clock.instant()), p.id());
             ledger.post("PAYOUT_SETTLED", p.id(), "Paid to " + worker.fullName() + " " + worker.bankName()
                     + " ****" + worker.accountLast4(), List.of(
                     debit(Ledger.payoutClearing(emp), Kind.LIABILITY, p.amount()),
-                    credit(source, Kind.ASSET, p.amount())));
+                    source));
         // The payment failed: give the money back
         } else {
             reverse(p, reason == null ? "Failed at provider" : reason);
@@ -330,19 +380,27 @@ public class PayoutService {
         // Undo it in the ledger: the worker is owed the amount and the fee again
         List<Ledger.Leg> legs = new ArrayList<>();
         legs.add(debit(Ledger.payoutClearing(employerId), Kind.LIABILITY, p.amount()));
-        legs.add(debit(Ledger.feeIncome(employerId), Kind.INCOME, p.fee()));
+        // The fee goes back too, from whoever it was for
+        UUID lender = lenderOf(p);
+        legs.add(lender == null ? debit(Ledger.feeIncome(employerId), Kind.INCOME, p.fee())
+                : debit(Ledger.lenderPayable(employerId, lender), Kind.LIABILITY, p.fee()));
         legs.add(credit(Ledger.wagesPayable(p.workerId()), Kind.LIABILITY, p.amount().add(p.fee())));
         ledger.post("PAYOUT_FAILED", p.id(), "Reversed: " + reason, legs);
     }
 
+    // The lender who funded a payout, or null when it was the employer's money
+    private UUID lenderOf(Payout p) {
+        return p.facilityId() == null ? null : funding.facility(p.facilityId()).lenderId();
+    }
+
     // Save a new payout as PENDING
     private UUID insert(UUID workerId, String kind, String key, YearMonth period, BigDecimal amount, BigDecimal fee,
-                        String product, String recipient, UUID projectId) {
+                        String product, String recipient, UUID projectId, UUID facilityId) {
         return jdbc.queryForObject("""
                 insert into payout(worker_id, kind, idempotency_key, pay_period, amount, fee, status, product, recipient,
-                                   project_id, created_at)
-                values (?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?, ?) returning id""", UUID.class,
-                workerId, kind, key, period.toString(), amount, fee, product, recipient, projectId,
+                                   project_id, facility_id, created_at)
+                values (?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?, ?, ?) returning id""", UUID.class,
+                workerId, kind, key, period.toString(), amount, fee, product, recipient, projectId, facilityId,
                 Times.db(clock.instant()));
     }
 

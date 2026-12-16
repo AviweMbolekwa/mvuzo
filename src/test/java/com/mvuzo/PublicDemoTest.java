@@ -64,6 +64,17 @@ class PublicDemoTest {
         mvc.perform(get("/api/worker/me").header("Authorization", "Bearer " + token))
                 .andExpect(jsonPath("$.demoMode").value(true));
 
+        // The lender link opens the lender's page, showing the money its workers took early.
+        // Strangers can't open real lender accounts on the demo.
+        String lender = first.get("lenderLink").asText().substring("/lender.html#k=".length());
+        mvc.perform(get("/api/lender/dashboard").header("X-Lender-Key", lender))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.agreements[0].facility.status").value("ACTIVE"));
+        mvc.perform(post("/api/lenders/sign-up").contentType("application/json")
+                        .content("{\"name\":\"X\",\"ncrNumber\":\"NCRCP1\",\"contactEmail\":\"a@example.com\"}"))
+                .andExpect(status().isNotFound());
+        // With no staff key set, the staff pages are shut
+        mvc.perform(get("/api/staff/lenders").header("X-Staff-Key", "")).andExpect(status().isUnauthorized());
+
         // A third from the same visitor within the hour is refused; someone else can still start one
         mvc.perform(post("/api/demo/start").with(r -> { r.setRemoteAddr("10.0.0.1"); return r; }))
                 .andExpect(status().isTooManyRequests());
